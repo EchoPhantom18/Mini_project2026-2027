@@ -33,12 +33,14 @@ class EvacuationPlannerAgent:
 
         # 1. Audit designated relief shelter capacities
         shelter_data = tool_query_shelters_capacity(district=district)
+        v_counts = shelter_data.get("verification_counts", {})
+        v_summary_str = f"{v_counts.get('verified', 0)} verified, {v_counts.get('stale', 0)} stale, {v_counts.get('unverified', 0)} unverified"
         traces.append(ToolTrace(
             tool_name="tool_query_shelters_capacity",
             agent=self.name,
             status="success",
             input_params={"district": district},
-            output_summary=f"Audited {shelter_data['total_shelters']} shelters: {shelter_data['total_available_beds']} beds free ({shelter_data['overall_occupancy_pct']}% utilized)",
+            output_summary=f"Audited {shelter_data['total_shelters']} shelters ({v_summary_str}): {shelter_data['total_available_beds']} beds free ({shelter_data['overall_occupancy_pct']}% utilized)",
             data_source=shelter_data["data_source"],
             execution_time_ms=shelter_data["execution_ms"]
         ))
@@ -66,6 +68,15 @@ class EvacuationPlannerAgent:
         bottlenecks = shelter_data.get("bottlenecks", [])
         total_avail = shelter_data["total_available_beds"]
 
+        unverified_flags = [
+            "Minor rural alleyways and unpaved riverbank tracks are not verified for heavy vehicle access.",
+            "Real-time road surface water depths and fallen tree obstructions require field spotters."
+        ]
+        if v_counts.get("unverified", 0) > 0 or v_counts.get("stale", 0) > 0:
+            unverified_flags.append(
+                f"SHELTER VERIFICATION ALERT: {v_counts.get('unverified', 0)} shelter(s) are unverified and {v_counts.get('stale', 0)} shelter(s) have stale verification (> {v_counts.get('stale_threshold_days', 7)} days). Ground confirmation of facility readiness is mandatory."
+            )
+
         planner_output = {
             "agent": self.name,
             "district": district,
@@ -77,31 +88,31 @@ class EvacuationPlannerAgent:
                 "available_beds": total_avail,
                 "utilization_pct": shelter_data["overall_occupancy_pct"],
                 "bottlenecks": bottlenecks,
-                "verified_shelters": [
+                "verification_counts": v_counts,
+                "shelters_sample": [
                     {
                         "name": s["name"],
+                        "data_status": s.get("data_status", "unverified"),
                         "available_beds": s["available_beds"],
                         "occupancy_pct": s["occupancy_pct"],
                         "elevation_m": s["elevation_m"],
-                        "status": s["status"]
+                        "status": s["status"],
+                        "verified_by": s.get("verified_by"),
+                        "verified_at": s.get("verified_at")
                     }
                     for s in shelter_data.get("shelters", [])[:5]
                 ]
             },
             "corridor_evaluation": route_comp,
             "verification_status": {
-                "road_network": "Mapped OpenStreetMap road segments within Kamrup Metropolitan.",
-                "shelter_data": "Verified relief centers from government district records.",
-                "data_label": "DEMO DATA — bed counts and current occupancies are simulated for demonstration."
+                "road_network": "Mapped OpenStreetMap road segments; passability and water depth not verified.",
+                "shelter_data": f"DB status: {v_counts.get('verified', 0)} verified fresh, {v_counts.get('stale', 0)} stale, {v_counts.get('unverified', 0)} unverified.",
+                "verification_disclaimer": "Shelter verification confirms facility location/existence only; bed capacity and current occupancy are DEMO DATA."
             },
-            "unverified_flags": [
-                "Minor rural alleyways and unpaved riverbank tracks are not verified for heavy vehicle access.",
-                "Real-time road surface water depths and fallen tree obstructions require field spotters.",
-                "Shelter food, clean water, and diesel generator provisions must be verified with DC Office."
-            ],
+            "unverified_flags": unverified_flags,
             "strict_routing_guardrail": (
-                "ROUTING SAFETY DIRECTIVE: Evacuation corridors are computed strictly along mapped, "
-                "topologically verified roads. No paths are extrapolated across unmapped terrain or unverified waterways."
+                "ROUTING SAFETY DIRECTIVE: Evacuation corridors strictly follow mapped OSM roads; "
+                "passability not verified. No paths are extrapolated across unmapped terrain or unverified waterways."
             )
         }
 

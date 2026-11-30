@@ -76,6 +76,12 @@ class Shelter(Base):
     contact_phone = Column(String(32), nullable=True)
     zone_id = Column(String(32), ForeignKey("zones.zone_id"), nullable=True, index=True)
     is_simulated = Column(Boolean, default=False, nullable=False)
+    # Verification workflow fields (Phase 1)
+    verification_status = Column(String(32), default="unverified", nullable=False, index=True)  # unverified, verified, stale
+    verified_by = Column(String(64), nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    verification_source = Column(String(128), nullable=True)
+    verification_note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships
@@ -97,6 +103,11 @@ class Shelter(Base):
             "contact_phone": self.contact_phone,
             "zone_id": self.zone_id,
             "is_simulated": self.is_simulated,
+            "verification_status": self.verification_status or "unverified",
+            "verified_by": self.verified_by,
+            "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "verification_source": self.verification_source,
+            "verification_note": self.verification_note,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
@@ -150,3 +161,30 @@ class SOSRequest(Base):
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None
         }
+
+
+class VerificationLog(Base):
+    """Append-only audit log for verification actions on shelters, roads, and contacts (Phase 1)."""
+    __tablename__ = "verification_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    entity_type = Column(String(32), nullable=False, index=True)  # shelter, road, contact
+    entity_id = Column(String(64), nullable=False, index=True)
+    action = Column(String(32), nullable=False)  # verify, unverify
+    by = Column(String(64), nullable=False)
+    at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    source = Column(String(128), nullable=True)
+    note = Column(Text, nullable=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "entity_type": self.entity_type,
+            "entity_id": self.entity_id,
+            "action": self.action,
+            "by": self.by,
+            "at": self.at.isoformat() if self.at else None,
+            "source": self.source,
+            "note": self.note
+        }
+

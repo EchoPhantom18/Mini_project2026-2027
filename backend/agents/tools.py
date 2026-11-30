@@ -3,6 +3,8 @@ backend/agents/tools.py - Reusable operational tools for specialist agents.
 Directly interfaces with existing models, databases, routing, and SHAP explainability.
 """
 import time
+import os
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
 import numpy as np
@@ -77,6 +79,9 @@ def tool_evaluate_district_flood_risk(
             "zone_id": props.get("zone_id"),
             "risk_score": score,
             "risk_level": level,
+            "percentile_rank": props.get("percentile_rank"),
+            "reliability_label": props.get("reliability_label", "Moderate"),
+            "reliability_basis": props.get("reliability_basis", "district"),
             "elevation_mean": props.get("elevation_mean"),
             "dist_to_river_m": props.get("dist_to_river_m"),
             "centroid_lat": props.get("centroid_lat"),
@@ -97,10 +102,13 @@ def tool_evaluate_district_flood_risk(
     high_zones.sort(key=lambda x: x["risk_score"], reverse=True)
 
     elapsed_ms = round((time.time() - start_time) * 1000, 2)
+    summary_obj = zones_geojson.get("summary", {})
 
     return {
         "district": district,
         "total_zones_evaluated": total_zones,
+        "district_reliability": summary_obj.get("reliability", {}),
+        "urban_waterlogging_limitation": summary_obj.get("urban_waterlogging_limitation"),
         "risk_breakdown": {
             "critical_count": len(critical_zones),
             "high_count": len(high_zones),
@@ -194,6 +202,12 @@ def tool_explain_zone_risk_shap(
     feature_contributions.sort(key=lambda x: abs(x["shap_attribution"]), reverse=True)
 
     elapsed_ms = round((time.time() - start_time) * 1000, 2)
+    z_detail = model_service.get_single_zone_info(
+        zone_id=zone_id,
+        rain_7d=r7,
+        rain_15d=r15,
+        rain_30d=r30
+    )
 
     return {
         "zone_id": zone_id,
@@ -201,6 +215,10 @@ def tool_explain_zone_risk_shap(
         "predicted_risk_score": risk_score,
         "risk_level": risk_level,
         "confidence": confidence,
+        "reliability_label": z_detail.get("reliability_label", "Moderate"),
+        "reliability_basis": z_detail.get("reliability_basis", "district"),
+        "percentile_rank": z_detail.get("percentile_rank"),
+        "urban_waterlogging_limitation": z_detail.get("urban_waterlogging_limitation"),
         "top_contributing_factors": feature_contributions[:5],
         "all_factors": feature_contributions,
         "domain_interpretation": [
@@ -215,10 +233,12 @@ def tool_explain_zone_risk_shap(
 
 def tool_query_shelters_capacity(district: str = "Kamrup Metropolitan") -> Dict[str, Any]:
     """
-    Queries verified relief shelters, available capacity, and current occupancy.
-    Flags shelters at or near maximum capacity.
+    Queries relief shelters, verification status, available capacity, and current occupancy.
+    Flags shelters at or near maximum capacity and reports verified, stale, and unverified counts.
     """
     start_time = time.time()
+    stale_days = int(os.getenv("STALE_AFTER_DAYS", "7"))
+    now = datetime.utcnow()
     session = get_session()
     try:
         query = session.query(Shelter)
@@ -230,6 +250,9 @@ def tool_query_shelters_capacity(district: str = "Kamrup Metropolitan") -> Dict[
         total_occupancy = 0
         shelter_list = []
         bottlenecks = []
+        v_count = 0
+        s_count = 0
+        u_count = 0
 
         for s in shelters:
             d = s.to_dict()
@@ -241,6 +264,20 @@ def tool_query_shelters_capacity(district: str = "Kamrup Metropolitan") -> Dict[
             total_capacity += cap
             total_occupancy += occ
 
+            # Compute read-time staleness
+            v_status = s.verification_status or "unverified"
+            v_at = s.verified_at
+            if v_status.lower() == "verified" and v_at:
+                if (now - v_at) > timedelta(days=stale_days):
+                    item_data_status = "stale"
+                    s_count += 1
+                else:
+                    item_data_status = "verified"
+                    v_count += 1
+            else:
+                item_data_status = "unverified"
+                u_count += 1
+
             item = {
                 "id": d["id"],
                 "name": d["name"],
@@ -251,7 +288,13 @@ def tool_query_shelters_capacity(district: str = "Kamrup Metropolitan") -> Dict[
                 "elevation_m": d.get("elevation_m"),
                 "status": d.get("status", "Active"),
                 "lat": d.get("lat"),
-                "lon": d.get("lon")
+                "lon": d.get("lon"),
+                "data_status": item_data_status,
+                "verification_status": v_status,
+                "verified_by": s.verified_by,
+                "verified_at": s.verified_at.isoformat() if s.verified_at else None,
+                "verification_source": s.verification_source,
+                "verification_note": s.verification_note
             }
             shelter_list.append(item)
 
@@ -270,7 +313,15 @@ def tool_query_shelters_capacity(district: str = "Kamrup Metropolitan") -> Dict[
             "overall_occupancy_pct": overall_pct,
             "shelters": shelter_list,
             "bottlenecks": bottlenecks,
+            "verification_counts": {
+                "listed": len(shelter_list),
+                "verified": v_count,
+                "stale": s_count,
+                "unverified": u_count,
+                "stale_threshold_days": stale_days
+            },
             "data_label": "DEMO DATA (Capacity and occupancy for hackathon demonstration)",
+            "verification_disclaimer": "Shelter verification confirms facility existence and location only; capacity and occupancy are DEMO DATA.",
             "execution_ms": elapsed_ms,
             "data_source": "SQLite shelters table (data/jaldhrishti.db)"
         }

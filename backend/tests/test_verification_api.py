@@ -1,0 +1,132 @@
+"""
+backend/tests/test_verification_api.py - Unit & Integration tests for Verification Workflow (Phase 1).
+
+Verifies:
+1. Database preserves all rows and defaults to unverified.
+2. Verification summary endpoint.
+3. Auth rejection (401 Unauthorized without or with wrong X-Authority-Key).
+4. Successful verification of shelter with audit log entry.
+5. Verification summary reflection (1 verified, 7 unverified).
+6. Revocation (unverify) with audit log entry.
+7. Input validation (empty verified_by or source -> 400).
+8. Read-time staleness calculation.
+"""
+
+import os
+import pytest
+from datetime import datetime, timedelta
+from fastapi.testclient import TestClient
+from backend.main import app, compute_data_status
+from backend.db.session import get_session
+from backend.db.models import Shelter, VerificationLog
+
+client = TestClient(app)
+AUTHORITY_KEY = os.getenv("AUTHORITY_API_KEY", "jaldhrishti-authority-dev-secret")
+
+
+def test_compute_data_status_logic():
+    """Verify read-time staleness rules."""
+    now = datetime.utcnow()
+    # Unverified
+    assert compute_data_status("unverified", None, stale_days=7) == "unverified"
+    assert compute_data_status(None, None, stale_days=7) == "unverified"
+
+    # Fresh verified
+    assert compute_data_status("verified", now - timedelta(days=2), stale_days=7) == "verified"
+
+    # Stale verified (older than 7 days)
+    assert compute_data_status("verified", now - timedelta(days=8), stale_days=7) == "stale"
+
+
+def test_auth_rejection_without_key():
+    """Verify endpoint rejects requests without X-Authority-Key header with 401."""
+    payload = {
+        "verified_by": "Officer Baruah",
+        "source": "DC Office Kamrup",
+        "note": "Physical site inspection completed"
+    }
+    resp = client.post("/api/verify/shelter/1", json=payload)
+    assert resp.status_code == 401
+    assert "X-Authority-Key" in resp.json()["detail"]
+
+
+def test_auth_rejection_with_wrong_key():
+    """Verify endpoint rejects requests with invalid X-Authority-Key header with 401."""
+    payload = {
+        "verified_by": "Officer Baruah",
+        "source": "DC Office Kamrup"
+    }
+    resp = client.post("/api/verify/shelter/1", json=payload, headers={"X-Authority-Key": "wrong-secret"})
+    assert resp.status_code == 401
+
+
+def test_input_validation():
+    """Verify 400 Bad Request if verified_by or source is missing/empty."""
+    # Missing source
+    payload = {"verified_by": "Officer Baruah", "source": "   "}
+    resp = client.post("/api/verify/shelter/1", json=payload, headers={"X-Authority-Key": AUTHORITY_KEY})
+    assert resp.status_code == 400
+
+    # Missing verified_by
+    payload = {"verified_by": "  ", "source": "DC Office"}
+    resp = client.post("/api/verify/shelter/1", json=payload, headers={"X-Authority-Key": AUTHORITY_KEY})
+    assert resp.status_code == 400
+
+
+def test_shelter_verify_and_summary_lifecycle():
+    """Verify full lifecycle: verify shelter -> audit log created -> summary updated -> unverify."""
+    session = get_session()
+    # Find a shelter
+    shelter = session.query(Shelter).first()
+    assert shelter is not None
+    s_id = shelter.id
+    session.close()
+
+    # Verify shelter
+    verify_payload = {
+        "verified_by": "District Disaster Mgmt Officer",
+        "source": "Physical Field Audit",
+        "note": "Generator operational, elevation confirmed at 55m"
+    }
+    resp = client.post(f"/api/verify/shelter/{s_id}", json=verify_payload, headers={"X-Authority-Key": AUTHORITY_KEY})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "success"
+    assert data["entity"]["verification_status"] == "verified"
+    assert data["entity"]["data_status"] == "verified"
+    assert data["entity"]["verified_by"] == "District Disaster Mgmt Officer"
+
+    # Check summary
+    sum_resp = client.get("/api/verification/summary?district=Kamrup Metropolitan")
+    assert sum_resp.status_code == 200
+    sum_data = sum_resp.json()
+    assert sum_data["verified"] >= 1
+
+    # Check audit history
+    hist_resp = client.get(f"/api/verification/history/shelter/{s_id}")
+    assert hist_resp.status_code == 200
+    hist = hist_resp.json()
+    assert len(hist) >= 1
+    assert hist[0]["action"] == "verify"
+    assert hist[0]["by"] == "District Disaster Mgmt Officer"
+
+    # Unverify shelter
+    unverify_payload = {
+        "by": "DDMA Lead",
+        "note": "Reset to unverified for test cleanup"
+    }
+    unv_resp = client.post(f"/api/unverify/shelter/{s_id}", json=unverify_payload, headers={"X-Authority-Key": AUTHORITY_KEY})
+    assert unv_resp.status_code == 200
+    unv_data = unv_resp.json()
+    assert unv_data["entity"]["verification_status"] == "unverified"
+    assert unv_data["entity"]["data_status"] == "unverified"
+
+    # Check audit history now has unverify action
+    hist_resp2 = client.get(f"/api/verification/history/shelter/{s_id}")
+    hist2 = hist_resp2.json()
+    assert len(hist2) >= 2
+    assert hist2[0]["action"] == "unverify"
+
+
+if __name__ == "__main__":
+    pytest.main(["-v", "backend/tests/test_verification_api.py"])

@@ -67,11 +67,25 @@ def init_db():
     if eng.url.drivername.startswith("sqlite"):
         with eng.connect() as conn:
             import sqlalchemy as sa
-            cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(sos_requests)")).fetchall()]
-            if "assigned_team" not in cols:
+            # SOS requests migrations
+            sos_cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(sos_requests)")).fetchall()]
+            if "assigned_team" not in sos_cols:
                 conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN assigned_team VARCHAR(64)"))
-            if "estimated_eta_min" not in cols:
+            if "estimated_eta_min" not in sos_cols:
                 conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN estimated_eta_min INTEGER"))
+
+            # Shelters verification workflow migrations (Phase 1)
+            shelter_cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(shelters)")).fetchall()]
+            if "verification_status" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_status VARCHAR(32) DEFAULT 'unverified' NOT NULL"))
+            if "verified_by" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verified_by VARCHAR(64)"))
+            if "verified_at" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verified_at DATETIME"))
+            if "verification_source" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_source VARCHAR(128)"))
+            if "verification_note" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_note TEXT"))
             conn.commit()
     print(f"[DB] Initialized database tables on {eng.url.drivername}")
 

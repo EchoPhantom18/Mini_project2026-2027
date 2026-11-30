@@ -1,9 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   LifeBuoy,
   CloudRain,
   AlertTriangle,
   CheckCircle,
+  CheckCircle2,
   Truck,
   Users,
   Activity,
@@ -13,6 +14,7 @@ import {
   Clock,
   Phone,
   ShieldCheck,
+  ShieldAlert,
   Check,
   Search,
   ArrowLeft,
@@ -20,9 +22,19 @@ import {
   Radio,
   ExternalLink,
   Sparkles,
-  Bot
+  Bot,
+  History,
+  X,
+  RotateCcw
 } from 'lucide-react';
 import AIAssistantPanel from './AIAssistantPanel';
+import {
+  verifyEntity,
+  unverifyEntity,
+  fetchVerificationHistory,
+  fetchShelters,
+  DEFAULT_AUTHORITY_KEY
+} from '../api';
 
 function maskPhone(phone) {
   if (!phone) return '+91-98xxx-xxx00';
@@ -110,6 +122,109 @@ export default function AuthorityPanel({
   const [selectedTeam, setSelectedTeam] = useState('SDRF Boat Unit 2');
   const [etaMinutes, setEtaMinutes] = useState(20);
   const [toastMessage, setToastMessage] = useState('');
+
+  // Local shelter state with verification tracking
+  const [localShelters, setLocalShelters] = useState(shelters);
+  useEffect(() => {
+    setLocalShelters(shelters);
+  }, [shelters]);
+
+  // Verification modal & form state
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const [targetShelter, setTargetShelter] = useState(null);
+  const [verifierName, setVerifierName] = useState('District Disaster Mgmt Officer');
+  const [verifierSource, setVerifierSource] = useState('Field Inspection (DDMA/SDRF)');
+  const [verifierNote, setVerifierNote] = useState('Location & elevation confirmed. Shelter operational.');
+  const [authorityKey, setAuthorityKey] = useState(DEFAULT_AUTHORITY_KEY);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+
+  // Verification audit history state
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [historyShelter, setHistoryShelter] = useState(null);
+  const [historyLogs, setHistoryLogs] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Verification counts for header
+  const verificationCounts = useMemo(() => {
+    const list = localShelters || [];
+    const total = list.length;
+    const verified = list.filter((s) => s.data_status === 'verified').length;
+    const stale = list.filter((s) => s.data_status === 'stale').length;
+    const unverified = list.filter((s) => !s.data_status || s.data_status === 'unverified').length;
+    return { total, verified, stale, unverified };
+  }, [localShelters]);
+
+  const handleOpenVerify = (s, e) => {
+    if (e) e.stopPropagation();
+    setTargetShelter(s);
+    setVerifyModalOpen(true);
+  };
+
+  const handleConfirmVerify = async (e) => {
+    e.preventDefault();
+    if (!targetShelter) return;
+    setVerifyLoading(true);
+    try {
+      const res = await verifyEntity(
+        'shelter',
+        targetShelter.id,
+        {
+          verified_by: verifierName,
+          source: verifierSource,
+          note: verifierNote
+        },
+        authorityKey
+      );
+      setLocalShelters((prev) =>
+        prev.map((item) => (item.id === targetShelter.id ? res.entity : item))
+      );
+      setVerifyModalOpen(false);
+      setToastMessage(`Verified shelter #${targetShelter.id} (${targetShelter.name})`);
+      setTimeout(() => setToastMessage(''), 3500);
+    } catch (err) {
+      alert(`Verification failed: ${err.message}`);
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  const handleUnverify = async (s, e) => {
+    if (e) e.stopPropagation();
+    if (!window.confirm(`Revoke verification for ${s.name}?`)) return;
+    try {
+      const res = await unverifyEntity(
+        'shelter',
+        s.id,
+        {
+          by: verifierName || 'DDMA Lead',
+          note: 'Verification revoked by authority'
+        },
+        authorityKey
+      );
+      setLocalShelters((prev) =>
+        prev.map((item) => (item.id === s.id ? res.entity : item))
+      );
+      setToastMessage(`Revoked verification for shelter #${s.id}`);
+      setTimeout(() => setToastMessage(''), 3500);
+    } catch (err) {
+      alert(`Revocation failed: ${err.message}`);
+    }
+  };
+
+  const handleOpenHistory = async (s, e) => {
+    if (e) e.stopPropagation();
+    setHistoryShelter(s);
+    setHistoryModalOpen(true);
+    setHistoryLoading(true);
+    try {
+      const logs = await fetchVerificationHistory('shelter', s.id);
+      setHistoryLogs(logs || []);
+    } catch (err) {
+      setHistoryLogs([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   // Simulation state
   const [selectedPreset, setSelectedPreset] = useState('heavy_monsoon_surge');
@@ -411,11 +526,11 @@ export default function AuthorityPanel({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-2xl font-extrabold text-red-600 font-mono leading-none">
+                      <div className="text-2xl font-extrabold text-red-600 font-mono leading-none" title="Urgency score: hand-authored demo value">
                         {Math.round(activeSOS.urgency_score)}
                       </div>
                       <span className="text-[10px] text-slate-500 uppercase font-semibold">
-                        Urgency (demo)
+                        Urgency (hand-authored demo)
                       </span>
                     </div>
                   </div>
@@ -644,7 +759,7 @@ export default function AuthorityPanel({
                               >
                                 {item.priority_level}
                               </span>
-                              <span className="font-extrabold text-sm text-red-600 font-mono">
+                              <span className="font-extrabold text-sm text-red-600 font-mono" title="Urgency score: hand-authored demo value">
                                 {Math.round(item.urgency_score)}
                               </span>
                             </div>
@@ -804,24 +919,55 @@ export default function AuthorityPanel({
             <div className="flex items-center justify-between pb-1">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Designated Relief Shelters</h3>
-                <p className="text-xs text-slate-500">Government relief shelters in Kamrup Metropolitan</p>
+                <p className="text-xs text-slate-500">Facility verification & operational capacity</p>
               </div>
               <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 uppercase shrink-0">
                 DEMO
               </span>
             </div>
 
+            {/* Scope Disclaimer Banner */}
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold text-slate-800">Shelter Verification Scope:</span> Confirms facility existence, location, and physical access only. Capacity and occupancy numbers are <span className="font-bold text-amber-800 bg-amber-100 px-1 py-0.2 rounded border border-amber-300">DEMO DATA</span>.
+              </div>
+            </div>
+
+            {/* Verification Status Summary Pills */}
+            <div className="grid grid-cols-4 gap-1.5 text-center text-[11px] font-semibold">
+              <div className="bg-slate-100 p-2 rounded-xl border border-slate-200">
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Total</span>
+                <span className="text-slate-900 font-extrabold text-sm">{verificationCounts.total}</span>
+              </div>
+              <div className="bg-emerald-50 p-2 rounded-xl border border-emerald-200 text-emerald-900">
+                <span className="text-emerald-700 block text-[10px] uppercase font-bold">Verified</span>
+                <span className="font-extrabold text-sm">{verificationCounts.verified}</span>
+              </div>
+              <div className="bg-amber-50 p-2 rounded-xl border border-amber-200 text-amber-900">
+                <span className="text-amber-700 block text-[10px] uppercase font-bold">Stale (&gt;7d)</span>
+                <span className="font-extrabold text-sm">{verificationCounts.stale}</span>
+              </div>
+              <div className="bg-slate-100 p-2 rounded-xl border border-slate-300 text-slate-700">
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Unverified</span>
+                <span className="font-extrabold text-sm">{verificationCounts.unverified}</span>
+              </div>
+            </div>
+
+            {/* Shelters List */}
             <div className="space-y-3">
-              {shelters.length === 0 ? (
+              {localShelters.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm bg-slate-50 rounded-2xl border border-slate-200">
                   Loading relief shelters...
                 </div>
               ) : (
-                shelters.map((s) => {
+                localShelters.map((s) => {
                   const capacity = s.capacity || 100;
                   const occupancy = s.current_occupancy || 0;
                   const occPct = Math.min(100, Math.round((occupancy / capacity) * 100));
                   const barColor = occPct >= 85 ? 'bg-red-500' : occPct >= 60 ? 'bg-amber-500' : 'bg-emerald-500';
+                  const isVerified = s.data_status === 'verified';
+                  const isStale = s.data_status === 'stale';
 
                   return (
                     <div
@@ -829,27 +975,78 @@ export default function AuthorityPanel({
                       onClick={() => onPanToLocation && onPanToLocation(s.lat, s.lon, 15)}
                       className="bg-slate-50 hover:bg-white rounded-2xl border border-slate-200 hover:border-blue-400 p-3.5 space-y-2.5 shadow-sm hover:shadow-md cursor-pointer transition group"
                     >
+                      {/* Top Row: Icon, Name, Verification Badge */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-lg bg-emerald-100 group-hover:bg-blue-100 flex items-center justify-center text-emerald-700 group-hover:text-blue-700 shrink-0 transition">
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
+                            isVerified ? 'bg-emerald-100 text-emerald-700' : isStale ? 'bg-amber-100 text-amber-700' : 'bg-slate-200 text-slate-600'
+                          }`}>
                             <Home className="w-4 h-4" />
                           </div>
                           <div>
                             <h4 className="font-bold text-xs text-slate-900 group-hover:text-blue-700 transition">
-                              {s.name}
+                              #{s.id} · {s.name}
                             </h4>
                             <p className="text-[11px] text-slate-500">{s.district}</p>
                           </div>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase shrink-0 ${
-                            s.status?.toLowerCase() === 'full'
-                              ? 'bg-red-100 text-red-800 border-red-300'
-                              : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          }`}
-                        >
-                          {s.status}
-                        </span>
+
+                        {/* Verification Status Badge */}
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase flex items-center gap-1 ${
+                              isVerified
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : isStale
+                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                : 'bg-slate-200 text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            {isVerified ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                <span>Verified</span>
+                              </>
+                            ) : isStale ? (
+                              <>
+                                <Clock className="w-3 h-3 text-amber-600" />
+                                <span>Stale</span>
+                              </>
+                            ) : (
+                              <>
+                                <ShieldAlert className="w-3 h-3 text-slate-500" />
+                                <span>Unverified</span>
+                              </>
+                            )}
+                          </span>
+                          <span className="text-[9px] text-slate-400 font-mono">
+                            {s.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Verification Metadata Box */}
+                      <div className="p-2 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between text-slate-600 flex-wrap gap-1">
+                          <span>
+                            Verified By: <b className="text-slate-800">{s.verified_by || 'Unrecorded'}</b>
+                          </span>
+                          {s.verified_at && (
+                            <span className="text-slate-500 text-[10px]">
+                              {new Date(s.verified_at).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        {s.verification_source && (
+                          <div className="text-[10px] text-slate-500">
+                            Source: <b className="text-slate-700">{s.verification_source}</b>
+                          </div>
+                        )}
+                        {s.verification_note && (
+                          <div className="text-[10px] text-slate-600 italic bg-slate-50 p-1 rounded border border-slate-100">
+                            "{s.verification_note}"
+                          </div>
+                        )}
                       </div>
 
                       {/* Occupancy Progress Bar */}
@@ -882,10 +1079,42 @@ export default function AuthorityPanel({
                         <div>Emergency: <a href="tel:112" onClick={(e) => e.stopPropagation()} className="text-blue-600 underline font-semibold">112</a></div>
                       </div>
 
-                      <div className="pt-0.5 flex justify-end">
+                      {/* Verification & Audit Action Buttons */}
+                      <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenVerify(s, e)}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] transition shadow-xs flex items-center gap-1"
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>{isVerified ? 'Re-Verify' : 'Verify'}</span>
+                          </button>
+                          {isVerified && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleUnverify(s, e)}
+                              className="px-2 py-1 rounded-lg bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 text-red-600 font-bold text-[10px] transition flex items-center gap-1"
+                              title="Revoke verification"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Unverify</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenHistory(s, e)}
+                            className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-[10px] transition flex items-center gap-1"
+                            title="View audit logs"
+                          >
+                            <History className="w-3 h-3 text-slate-500" />
+                            <span>Logs</span>
+                          </button>
+                        </div>
+
                         <span className="text-xs font-semibold text-blue-600 group-hover:text-blue-800 group-hover:underline flex items-center gap-1 transition">
                           <MapPin className="w-3.5 h-3.5" />
-                          <span>Click to zoom on map</span>
+                          <span>Locate</span>
                         </span>
                       </div>
                     </div>
@@ -1156,6 +1385,180 @@ export default function AuthorityPanel({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Shelter Verification Modal */}
+      {verifyModalOpen && targetShelter && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-5 h-5 text-blue-600" />
+                  <span>Verify Shelter Facility</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  #{targetShelter.id} · {targetShelter.name} ({targetShelter.district})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerifyModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scope Notice */}
+            <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 space-y-1">
+              <span className="font-bold block">Physical Existence & Location Verification</span>
+              <p className="text-[11px] text-blue-800">
+                Submitting this logs an immutable record that an authority has confirmed the physical existence, road access, and elevation of this shelter.
+              </p>
+              <p className="text-[10px] text-amber-800 font-semibold pt-1 border-t border-blue-200/60">
+                Notice: Bed capacity ({targetShelter.capacity}) and occupancy remain simulated DEMO DATA.
+              </p>
+            </div>
+
+            <form onSubmit={handleConfirmVerify} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Verifier Name / Authority ID: *</label>
+                <input
+                  type="text"
+                  required
+                  value={verifierName}
+                  onChange={(e) => setVerifierName(e.target.value)}
+                  placeholder="e.g., District Disaster Mgmt Officer"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Verification Source / Authority: *</label>
+                <input
+                  type="text"
+                  required
+                  value={verifierSource}
+                  onChange={(e) => setVerifierSource(e.target.value)}
+                  placeholder="e.g., DC Office Kamrup / SDRF Field Spotter"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Verification Notes / Inspection Remarks:</label>
+                <textarea
+                  rows={2}
+                  value={verifierNote}
+                  onChange={(e) => setVerifierNote(e.target.value)}
+                  placeholder="e.g., Generator operational, high-ground access verified, dry access path confirmed"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Authority Shared-Secret Key: *</label>
+                <input
+                  type="password"
+                  required
+                  value={authorityKey}
+                  onChange={(e) => setAuthorityKey(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-mono text-slate-900"
+                />
+                <span className="text-[10px] text-slate-400 block mt-0.5">
+                  Required for X-Authority-Key validation (demo key: jaldhrishti-authority-dev-secret)
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setVerifyModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={verifyLoading}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition active:scale-95 disabled:bg-blue-300"
+                >
+                  {verifyLoading ? 'Logging Verification...' : 'Confirm & Log Verification'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Audit History Modal */}
+      {historyModalOpen && historyShelter && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl border border-slate-200 max-h-[85vh] flex flex-col">
+            <div className="flex items-start justify-between shrink-0">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 flex items-center gap-1.5">
+                  <History className="w-5 h-5 text-blue-600" />
+                  <span>Shelter Verification Audit Log</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  #{historyShelter.id} · {historyShelter.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 space-y-2 pr-1">
+              {historyLoading ? (
+                <div className="p-6 text-center text-xs text-slate-500">Loading audit history...</div>
+              ) : historyLogs.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  No verification actions recorded yet for this facility.
+                </div>
+              ) : (
+                historyLogs.map((log) => (
+                  <div key={log.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                        log.action === 'verify' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                      }`}>
+                        {log.action}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {log.at ? new Date(log.at).toLocaleString() : ''}
+                      </span>
+                    </div>
+                    <div className="text-slate-700 font-medium">
+                      By: <b className="text-slate-900">{log.by}</b> {log.source ? `(${log.source})` : ''}
+                    </div>
+                    {log.note && (
+                      <p className="text-[11px] text-slate-500 italic bg-white p-1 rounded border border-slate-100">
+                        "{log.note}"
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="shrink-0 pt-2 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

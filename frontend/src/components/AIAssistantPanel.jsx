@@ -6,6 +6,7 @@ import {
   Loader2,
   AlertTriangle,
   ShieldCheck,
+  ShieldAlert,
   CheckCircle2,
   Layers,
   ChevronDown,
@@ -15,7 +16,8 @@ import {
   Clock,
   Cpu,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  Home
 } from 'lucide-react';
 import { queryMultiAgent } from '../api';
 
@@ -320,24 +322,58 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
           {report.risk_analysis?.shap_explanations && report.risk_analysis.shap_explanations.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                  <Cpu className="w-4 h-4 text-blue-600" />
-                  <span>SHAP Explainability (Top Vulnerable Zones)</span>
-                </h4>
-                <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                  TreeSHAP
+                <div>
+                  <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                    <Cpu className="w-4 h-4 text-blue-600" />
+                    <span>On-Demand SHAP Factor Attribution</span>
+                  </h4>
+                  <p className="text-[10px] text-slate-500">
+                    Calculated on-demand for top vulnerable zones. Susceptibility index, not a flood probability.
+                  </p>
+                </div>
+                <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 shrink-0">
+                  on-demand SHAP
                 </span>
               </div>
+
+              {/* Urban Drainage Limitation if Kamrup */}
+              {report.district?.toLowerCase().includes('kamrup') && (
+                <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 leading-snug">
+                  <b>Urban Waterlogging Limitation:</b> Kamrup Metropolitan shares Fold 4 with Barpeta (GroupKFold AUC: 0.6054, weakest fold). Model measures natural floodplain/hydrological susceptibility; localized Guwahati street drainage clogs require field spotters.
+                </div>
+              )}
 
               <div className="space-y-3">
                 {report.risk_analysis.shap_explanations.map((sh, idx) => (
                   <div key={idx} className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-bold text-xs text-slate-900">Zone {sh.zone_id}</span>
                         <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          Risk: {sh.predicted_risk_score} ({sh.risk_level})
+                          Susceptibility: {sh.predicted_risk_score}/100 ({sh.risk_level})
                         </span>
+                        {sh.percentile_rank !== undefined && sh.percentile_rank !== null && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-blue-100 text-blue-800 border border-blue-300"
+                            title={`Percentile rank within ${sh.district || 'district'} (${sh.percentile_rank}% of zones have equal or lower score)`}
+                          >
+                            {sh.percentile_rank}th percentile
+                          </span>
+                        )}
+                        {sh.reliability_label && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded font-bold border uppercase ${
+                              sh.reliability_label === 'High'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : sh.reliability_label === 'Moderate'
+                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                : 'bg-red-100 text-red-800 border-red-300'
+                            }`}
+                            title={`Reliability basis: ${sh.reliability_basis || 'district'}`}
+                          >
+                            Reliability: {sh.reliability_label} ({sh.reliability_basis || 'district'})
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] text-slate-500 font-mono">Conf: {(sh.confidence * 100).toFixed(0)}%</span>
                     </div>
@@ -363,6 +399,48 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Shelter Verification Status Breakdown */}
+          {report.evacuation_plan?.shelter_audit?.verification_counts && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Shelter Facility Verification Audit</span>
+                </h4>
+                <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                  DB Audit Status
+                </span>
+              </div>
+
+              {/* Status Chips */}
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <span className="text-[10px] font-bold text-emerald-700 block uppercase">Verified (Fresh)</span>
+                  <span className="text-base font-extrabold text-emerald-900">
+                    {report.evacuation_plan.shelter_audit.verification_counts.verified || 0}
+                  </span>
+                </div>
+                <div className="p-2 bg-amber-50 border border-amber-200 rounded-xl">
+                  <span className="text-[10px] font-bold text-amber-700 block uppercase">Stale (&gt;7d)</span>
+                  <span className="text-base font-extrabold text-amber-900">
+                    {report.evacuation_plan.shelter_audit.verification_counts.stale || 0}
+                  </span>
+                </div>
+                <div className="p-2 bg-slate-100 border border-slate-300 rounded-xl">
+                  <span className="text-[10px] font-bold text-slate-600 block uppercase">Unverified</span>
+                  <span className="text-base font-extrabold text-slate-800">
+                    {report.evacuation_plan.shelter_audit.verification_counts.unverified || 0}
+                  </span>
+                </div>
+              </div>
+
+              {/* Scope Disclaimer */}
+              <div className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-500 leading-snug">
+                Verification confirms physical existence and location only. Capacity ({report.evacuation_plan.shelter_audit.total_capacity_beds} beds) and current occupancy are <b className="text-amber-800">DEMO DATA</b>.
               </div>
             </div>
           )}

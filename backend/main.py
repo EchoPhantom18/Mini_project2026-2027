@@ -14,9 +14,10 @@ Serves:
 """
 
 from contextlib import asynccontextmanager
-from typing import Optional, List
+from datetime import datetime, timedelta
+from typing import Optional, List, Dict, Any
 import os
-from fastapi import FastAPI, HTTPException, Query, Depends
+from fastapi import FastAPI, HTTPException, Query, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +30,10 @@ from backend.schemas import (
     BatchPredictionResponse,
     HealthResponse,
     ShelterResponse,
+    VerifyEntityRequest,
+    UnverifyEntityRequest,
+    VerificationLogItem,
+    VerificationSummaryResponse,
     SOSCreateRequest,
     SOSResponse,
     RouteRequest,
@@ -48,7 +53,7 @@ from backend.shelters.recommender import recommend_shelters
 from backend.sos.triage import calculate_urgency_score, get_triage_queue, update_rescue_status
 from backend.simulation.simulator import run_flood_simulation, SIMULATION_PRESETS
 from backend.db.session import get_db, init_db
-from backend.db.models import Shelter, SOSRequest, Zone
+from backend.db.models import Shelter, SOSRequest, Zone, VerificationLog
 from ml.config import STUDY_DISTRICTS, FEATURE_COLUMNS
 
 
@@ -256,8 +261,48 @@ def get_single_zone_details(
 
 
 # ===========================================================================
-# Step 3 Endpoints: Shelters and SOS Requests
+# Step 3 Endpoints: Shelters, Verification Workflow, and SOS Requests
 # ===========================================================================
+
+STALE_AFTER_DAYS = int(os.getenv("STALE_AFTER_DAYS", "7"))
+AUTHORITY_API_KEY = os.getenv("AUTHORITY_API_KEY", "jaldhrishti-authority-dev-secret")
+
+
+def compute_data_status(
+    status: Optional[str],
+    verified_at: Optional[datetime],
+    stale_days: Optional[int] = None
+) -> str:
+    """
+    Computes verification staleness at read time.
+    Returns:
+    - 'verified': Active and verified within the last STALE_AFTER_DAYS.
+    - 'stale': Verified, but older than STALE_AFTER_DAYS threshold.
+    - 'unverified': Never verified or verification revoked.
+    """
+    threshold_days = stale_days if stale_days is not None else int(os.getenv("STALE_AFTER_DAYS", "7"))
+    if not status or status.lower() != "verified" or not verified_at:
+        return "unverified"
+    age = datetime.utcnow() - verified_at
+    if age > timedelta(days=threshold_days):
+        return "stale"
+    return "verified"
+
+
+def require_authority(x_authority_key: Optional[str] = Header(None, alias="X-Authority-Key")):
+    """
+    Authority endpoint shared-secret authentication dependency.
+    Validates X-Authority-Key against AUTHORITY_API_KEY environment variable.
+    NOTE: This shared-secret header is for development/SIH evaluation demonstration and is NOT production-grade auth.
+    """
+    expected_key = os.getenv("AUTHORITY_API_KEY", "jaldhrishti-authority-dev-secret")
+    if not x_authority_key or x_authority_key != expected_key:
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: Missing or invalid X-Authority-Key header. Shared-secret required for emergency authority operations."
+        )
+    return x_authority_key
+
 
 @app.get("/shelters", response_model=List[ShelterResponse], tags=["Shelters"])
 def get_shelters(
@@ -267,6 +312,8 @@ def get_shelters(
 ):
     """
     Returns emergency relief shelters with real measured elevations, capacities, and occupancies.
+    Computes real-time data_status (verified, stale, unverified) at read time.
+    NOTE: Shelter verification confirms facility existence and location only; capacity and occupancy are DEMO DATA.
     """
     query = db.query(Shelter)
     if district and district.lower() != "all":
@@ -275,7 +322,256 @@ def get_shelters(
         query = query.filter(Shelter.status.ilike(status.strip()))
 
     shelters = query.all()
-    return [s.to_dict() for s in shelters]
+    results = []
+    for s in shelters:
+        d = s.to_dict()
+        d["data_status"] = compute_data_status(s.verification_status, s.verified_at)
+        results.append(d)
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Phase 1: Verification Workflow Endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/api/verify/{entity_type}/{entity_id}", tags=["Verification"])
+def verify_entity(
+    entity_type: str,
+    entity_id: str,
+    payload: VerifyEntityRequest,
+    db: Session = Depends(get_db),
+    auth: str = Depends(require_authority)
+):
+    """
+    Verifies an emergency entity (shelter, road, contact) by an authorized authority.
+    Records verification details and appends an entry to append-only verification_log.
+    NOTE: Shelter verification confirms existence and location only, NOT live capacity/occupancy (DEMO DATA).
+    """
+    etype = entity_type.lower().strip()
+    if etype not in ["shelter", "road", "contact"]:
+        raise HTTPException(status_code=400, detail=f"Unsupported entity_type '{entity_type}'. Must be shelter, road, or contact.")
+
+    if not payload.verified_by or not payload.verified_by.strip():
+        raise HTTPException(status_code=400, detail="verified_by is required.")
+    if not payload.source or not payload.source.strip():
+        raise HTTPException(status_code=400, detail="source is required.")
+
+    now = datetime.utcnow()
+    verifier_name = payload.verified_by.strip()
+    source_str = payload.source.strip()
+    note_str = payload.note.strip() if payload.note else None
+
+    if etype == "shelter":
+        try:
+            s_id = int(entity_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Shelter ID must be an integer.")
+
+        shelter = db.query(Shelter).filter(Shelter.id == s_id).first()
+        if not shelter:
+            raise HTTPException(status_code=404, detail=f"Shelter with id {s_id} not found.")
+
+        shelter.verification_status = "verified"
+        shelter.verified_by = verifier_name
+        shelter.verified_at = now
+        shelter.verification_source = source_str
+        shelter.verification_note = note_str
+
+        # Append to append-only audit log
+        log_entry = VerificationLog(
+            entity_type="shelter",
+            entity_id=str(s_id),
+            action="verify",
+            by=verifier_name,
+            at=now,
+            source=source_str,
+            note=note_str
+        )
+        db.add(log_entry)
+        db.commit()
+        db.refresh(shelter)
+
+        d = shelter.to_dict()
+        d["data_status"] = "verified"
+        d["disclaimer"] = "Shelter verification confirms existence and location only; capacity and occupancy are DEMO DATA."
+        return {
+            "status": "success",
+            "message": f"Shelter #{s_id} ({shelter.name}) verified successfully.",
+            "entity": d
+        }
+    else:
+        # road or contact verification log
+        log_entry = VerificationLog(
+            entity_type=etype,
+            entity_id=str(entity_id),
+            action="verify",
+            by=verifier_name,
+            at=now,
+            source=source_str,
+            note=note_str
+        )
+        db.add(log_entry)
+        db.commit()
+        return {
+            "status": "success",
+            "message": f"{etype.capitalize()} '{entity_id}' verification logged.",
+            "entity_type": etype,
+            "entity_id": str(entity_id),
+            "data_status": "verified"
+        }
+
+
+@app.post("/api/unverify/{entity_type}/{entity_id}", tags=["Verification"])
+def unverify_entity(
+    entity_type: str,
+    entity_id: str,
+    payload: UnverifyEntityRequest,
+    db: Session = Depends(get_db),
+    auth: str = Depends(require_authority)
+):
+    """
+    Revokes verification for an entity and resets status to unverified.
+    Appends an 'unverify' action entry to append-only verification_log.
+    """
+    etype = entity_type.lower().strip()
+    if etype not in ["shelter", "road", "contact"]:
+        raise HTTPException(status_code=400, detail=f"Unsupported entity_type '{entity_type}'. Must be shelter, road, or contact.")
+
+    if not payload.by or not payload.by.strip():
+        raise HTTPException(status_code=400, detail="by is required to record who revoked verification.")
+
+    now = datetime.utcnow()
+    revoker_name = payload.by.strip()
+    note_str = payload.note.strip() if payload.note else None
+
+    if etype == "shelter":
+        try:
+            s_id = int(entity_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Shelter ID must be an integer.")
+
+        shelter = db.query(Shelter).filter(Shelter.id == s_id).first()
+        if not shelter:
+            raise HTTPException(status_code=404, detail=f"Shelter with id {s_id} not found.")
+
+        shelter.verification_status = "unverified"
+        shelter.verified_by = None
+        shelter.verified_at = None
+        shelter.verification_source = None
+        shelter.verification_note = note_str
+
+        # Append to append-only audit log
+        log_entry = VerificationLog(
+            entity_type="shelter",
+            entity_id=str(s_id),
+            action="unverify",
+            by=revoker_name,
+            at=now,
+            source=None,
+            note=note_str
+        )
+        db.add(log_entry)
+        db.commit()
+        db.refresh(shelter)
+
+        d = shelter.to_dict()
+        d["data_status"] = "unverified"
+        return {
+            "status": "success",
+            "message": f"Verification revoked for shelter #{s_id} ({shelter.name}).",
+            "entity": d
+        }
+    else:
+        log_entry = VerificationLog(
+            entity_type=etype,
+            entity_id=str(entity_id),
+            action="unverify",
+            by=revoker_name,
+            at=now,
+            source=None,
+            note=note_str
+        )
+        db.add(log_entry)
+        db.commit()
+        return {
+            "status": "success",
+            "message": f"{etype.capitalize()} '{entity_id}' unverified.",
+            "entity_type": etype,
+            "entity_id": str(entity_id),
+            "data_status": "unverified"
+        }
+
+
+@app.get("/api/verification/summary", response_model=VerificationSummaryResponse, tags=["Verification"])
+def get_verification_summary(
+    entity_type: str = Query("shelter", description="Entity type: shelter, road, contact"),
+    district: Optional[str] = Query("Kamrup Metropolitan", description="District context"),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns summary statistics for verification workflow.
+    Counts verified (fresh), stale, and unverified records using STALE_AFTER_DAYS.
+    """
+    etype = entity_type.lower().strip()
+    stale_days = int(os.getenv("STALE_AFTER_DAYS", "7"))
+
+    if etype == "shelter":
+        query = db.query(Shelter)
+        if district and district.lower() != "all":
+            query = query.filter(Shelter.district.ilike(district.strip()))
+        shelters = query.all()
+
+        v_count = 0
+        s_count = 0
+        u_count = 0
+
+        for s in shelters:
+            status = compute_data_status(s.verification_status, s.verified_at, stale_days)
+            if status == "verified":
+                v_count += 1
+            elif status == "stale":
+                s_count += 1
+            else:
+                u_count += 1
+
+        return {
+            "entity_type": "shelter",
+            "total": len(shelters),
+            "verified": v_count,
+            "stale": s_count,
+            "unverified": u_count,
+            "stale_after_days": stale_days,
+            "data_note": "Verification confirms facility existence and location only; capacity and occupancy are DEMO DATA."
+        }
+    else:
+        logs = db.query(VerificationLog).filter(VerificationLog.entity_type == etype).all()
+        return {
+            "entity_type": etype,
+            "total": len(logs),
+            "verified": len([l for l in logs if l.action == "verify"]),
+            "stale": 0,
+            "unverified": len([l for l in logs if l.action == "unverify"]),
+            "stale_after_days": stale_days,
+            "data_note": "Log-based verification summary."
+        }
+
+
+@app.get("/api/verification/history/{entity_type}/{entity_id}", response_model=List[VerificationLogItem], tags=["Verification"])
+def get_verification_history(
+    entity_type: str,
+    entity_id: str,
+    db: Session = Depends(get_db)
+):
+    """
+    Returns the append-only audit trail for a specific entity.
+    """
+    logs = db.query(VerificationLog).filter(
+        VerificationLog.entity_type == entity_type.lower().strip(),
+        VerificationLog.entity_id == str(entity_id).strip()
+    ).order_by(VerificationLog.at.desc()).limit(20).all()
+
+    return [l.to_dict() for l in logs]
+
 
 
 @app.get("/shelters/recommend", response_model=ShelterRecommendationResponse, tags=["Shelters"])

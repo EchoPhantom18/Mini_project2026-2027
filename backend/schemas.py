@@ -37,11 +37,14 @@ class ZonePredictionRequest(BaseModel):
 
 class ZonePredictionResponse(BaseModel):
     """Prediction output containing the calibrated flood risk score and risk classification."""
-    risk_score: float = Field(..., description="Calibrated flood risk probability scaled to 0 - 100")
+    risk_score: float = Field(..., description="Calibrated flood risk susceptibility index scaled to 0 - 100. Never interpreted as flood probability.")
     risk_level: str = Field(..., description="Classification category: Safe (<25), Moderate (25-50), High (50-75), Critical (75+)")
     confidence: float = Field(..., description="Model confidence score (0.0 to 1.0)")
     input_summary: Dict[str, float] = Field(..., description="Summary of physical features evaluated")
     model_name: str = Field(..., description="Name of the winning model evaluated with GroupKFold")
+    reliability_label: Optional[str] = Field(default=None, description="Reliability tier: High, Moderate, Low, Not available")
+    reliability_basis: Optional[str] = Field(default=None, description="Basis for reliability: 'district' or 'fold-level'")
+    percentile_rank: Optional[float] = Field(default=None, description="Percentile rank (0-100) within the district")
 
 
 class BatchPredictionRequest(BaseModel):
@@ -69,6 +72,9 @@ class ZoneFeatureProperties(BaseModel):
     rain_30d_mm: float
     risk_score: float
     risk_level: str
+    reliability_label: Optional[str] = Field(default="Moderate", description="Reliability tier: High, Moderate, Low, Not available")
+    reliability_basis: Optional[str] = Field(default="district", description="Basis for reliability rating")
+    percentile_rank: Optional[float] = Field(default=None, description="Percentile rank within district")
     centroid_lat: float
     centroid_lon: float
     simulated: bool = False
@@ -106,6 +112,49 @@ class ShelterResponse(BaseModel):
     contact_phone: Optional[str] = None
     zone_id: Optional[str] = None
     is_simulated: bool = False
+    verification_status: str = "unverified"
+    verified_by: Optional[str] = None
+    verified_at: Optional[str] = None
+    verification_source: Optional[str] = None
+    verification_note: Optional[str] = None
+    data_status: Optional[str] = "unverified"
+
+
+class VerifyEntityRequest(BaseModel):
+    """Request payload to verify a shelter or entity."""
+    verified_by: str = Field(..., min_length=2, description="Name or authority ID of verifier")
+    source: str = Field(..., min_length=2, description="Verification source (e.g. DC Office, Field Inspection, SDRF)")
+    note: Optional[str] = Field(default=None, description="Optional verification notes or inspection remarks")
+
+
+class UnverifyEntityRequest(BaseModel):
+    """Request payload to revoke verification of a shelter or entity."""
+    by: str = Field(..., min_length=2, description="Name or authority ID of person revoking verification")
+    note: Optional[str] = Field(default=None, description="Reason for revoking verification")
+
+
+class VerificationLogItem(BaseModel):
+    """Single audit log entry for verification actions."""
+    id: int
+    entity_type: str
+    entity_id: str
+    action: str
+    by: str
+    at: Optional[str] = None
+    source: Optional[str] = None
+    note: Optional[str] = None
+
+
+class VerificationSummaryResponse(BaseModel):
+    """Summary of verification status counts."""
+    entity_type: str
+    total: int
+    verified: int
+    stale: int
+    unverified: int
+    stale_after_days: int
+    data_note: str = "Verification confirms facility existence and location only; capacity and occupancy are DEMO DATA."
+
 
 
 class SOSCreateRequest(BaseModel):

@@ -85,9 +85,23 @@ class FloodRiskAnalystAgent:
         else:
             severity = "District zones are predominantly in Safe to Moderate susceptibility categories."
 
+        limitations = [
+            "1 km² grid spatial resolution averages localized micro-depressions and street-level culverts.",
+            "Real-time hydrodynamic river gauge sensor data is not directly coupled in this model tier.",
+            "Urban storm-drain blockages and civic pumping station status are unmonitored."
+        ]
+        if district and district.lower() == "kamrup metropolitan":
+            limitations.append(
+                "URBAN WATERLOGGING LIMITATION: Kamrup Metropolitan shares Fold 4 with Barpeta "
+                "(GroupKFold AUC: 0.6054, the weakest evaluation fold in GroupKFold cross-validation). "
+                "The model predicts natural riverine and catchment-scale physical susceptibility, NOT localized "
+                "Guwahati street drainage chokes or culvert clogs."
+            )
+
         analysis_output = {
             "agent": self.name,
             "district": district,
+            "district_reliability": risk_res.get("district_reliability", {}),
             "severity_summary": severity,
             "risk_metrics": risk_res["risk_breakdown"],
             "total_zones": total_eval,
@@ -103,11 +117,7 @@ class FloodRiskAnalystAgent:
                 "susceptibility to flooding based on historical satellite inundation labels. They MUST NOT "
                 "be interpreted as physical flood probabilities, precise water depths, or hydraulic flow rates."
             ),
-            "data_limitations": [
-                "1 km² grid spatial resolution averages localized micro-depressions and street-level culverts.",
-                "Real-time hydrodynamic river gauge sensor data is not directly coupled in this model tier.",
-                "Urban storm-drain blockages and civic pumping station status are unmonitored."
-            ]
+            "data_limitations": limitations
         }
 
         return analysis_output, traces

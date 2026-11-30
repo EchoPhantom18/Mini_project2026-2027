@@ -168,7 +168,7 @@ def node_conflict_and_validation(state: CoordinatorState) -> Dict[str, Any]:
     # Conflict 1: Shelters in or near elevated risk zones
     if risk and evac:
         crit_zones = {z["zone_id"] for z in risk.get("top_hotspots", []) if z.get("risk_level") == "Critical"}
-        shelters = evac.get("shelter_audit", {}).get("verified_shelters", [])
+        shelters = evac.get("shelter_audit", {}).get("shelters_sample") or evac.get("shelter_audit", {}).get("verified_shelters", [])
         for sh in shelters:
             # Low elevation shelter check
             if sh.get("elevation_m", 100) < 52.0:
@@ -176,6 +176,18 @@ def node_conflict_and_validation(state: CoordinatorState) -> Dict[str, Any]:
                     f"POTENTIAL ELEVATION CONFLICT: Shelter '{sh['name']}' sits at elevation {sh['elevation_m']}m. "
                     "Cross-verify ground drainage before directing large-scale evacuees."
                 )
+
+    # Conflict 1b: Shelter verification status check
+    if evac:
+        v_counts = evac.get("shelter_audit", {}).get("verification_counts", {})
+        u_count = v_counts.get("unverified", 0)
+        s_count = v_counts.get("stale", 0)
+        if u_count > 0 or s_count > 0:
+            warnings.append(
+                f"SHELTER VERIFICATION: Database contains {u_count} unverified and {s_count} stale shelter record(s). "
+                "Verification confirms facility existence and location only; capacity and occupancy are DEMO DATA. "
+                "Physical spotter confirmation required before sending citizens."
+            )
 
     # Conflict 2: Shelter capacity vs active people at risk
     if evac and sos:
@@ -202,7 +214,13 @@ def node_conflict_and_validation(state: CoordinatorState) -> Dict[str, Any]:
     # General scientific & demo limitations
     warnings.append("DEMO DATA: Citizen SOS calls and shelter occupancy counts are simulated for system evaluation.")
     warnings.append("GUARDRAIL: Risk scores indicate susceptibility, NOT deterministic flood probability or water depth.")
-    warnings.append("ROAD NETWORK: Evacuation paths use mapped OpenStreetMap highways; ground obstructions require volunteer confirmation.")
+    warnings.append("ROAD NETWORK: Follows mapped OSM roads; passability not verified. Ground obstructions require field spotters.")
+    if state.get("district", "").lower() == "kamrup metropolitan":
+        warnings.append(
+            "URBAN WATERLOGGING LIMITATION: Kamrup Metropolitan shares Fold 4 with Barpeta "
+            "(GroupKFold AUC: 0.6054, the weakest evaluation fold in GroupKFold cross-validation). "
+            "Model measures natural floodplain and hydrological susceptibility; localized Guwahati urban drainage clogs are unmonitored."
+        )
 
     return {
         "conflicts_detected": conflicts,

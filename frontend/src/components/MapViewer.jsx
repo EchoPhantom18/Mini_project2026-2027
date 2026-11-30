@@ -277,14 +277,56 @@ export default function MapViewer({
     });
 
     const props = feature.properties;
-    layer.bindTooltip(
-      `<div class="text-xs font-sans">
-        <strong>${props.zone_id}</strong> (${props.district})<br/>
-        Risk Score: <b>${props.risk_score}</b> (${props.risk_level})<br/>
-        Elev: ${props.elevation_mean?.toFixed(1)}m · Dist to River: ${props.dist_to_river_m?.toFixed(0)}m
-      </div>`,
-      { sticky: true }
-    );
+    const relLabel = props.reliability_label || 'High';
+    const relBasis = props.reliability_basis || 'district';
+    const pctRank = props.percentile_rank !== undefined && props.percentile_rank !== null ? `${props.percentile_rank}th percentile` : '';
+
+    const relBg = relLabel === 'High' ? '#ecfdf5' : relLabel === 'Moderate' ? '#fffbeb' : '#fef2f2';
+    const relText = relLabel === 'High' ? '#065f46' : relLabel === 'Moderate' ? '#92400e' : '#991b1b';
+    const relBorder = relLabel === 'High' ? '#a7f3d0' : relLabel === 'Moderate' ? '#fde68a' : '#fecaca';
+
+    const popupHtml = `
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.35; max-width: 260px; color: #1e293b;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 6px;">
+          <strong style="font-size: 12px; color: #0f172a;">${props.zone_id}</strong>
+          <span style="font-size: 10px; color: #64748b;">${props.district}</span>
+        </div>
+
+        <div style="display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
+          <span style="font-size: 15px; font-weight: 800; font-family: monospace; color: #dc2626;">${props.risk_score}</span>
+          <span style="font-size: 10px; font-weight: bold; color: #475569;">/ 100 (${props.risk_level})</span>
+          ${pctRank ? `<span style="font-size: 10px; font-weight: 700; color: #2563eb; background: #eff6ff; border: 1px solid #bfdbfe; padding: 1px 4px; border-radius: 4px;">${pctRank}</span>` : ''}
+        </div>
+
+        <div style="font-size: 9px; color: #64748b; margin-bottom: 6px;">
+          Empirical susceptibility index (never interpreted as flood probability).
+        </div>
+
+        <div style="margin-bottom: 6px; padding: 4px 6px; background: ${relBg}; border: 1px solid ${relBorder}; border-radius: 6px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 700; color: ${relText}; text-transform: uppercase; font-size: 9px;">Reliability: ${relLabel}</span>
+            <span style="font-size: 9px; color: ${relText};">Basis: ${relBasis}</span>
+          </div>
+          <div style="font-size: 9px; color: ${relText}; margin-top: 2px;">
+            Derived from stored GroupKFold cross-validation metrics.
+          </div>
+        </div>
+
+        ${props.district === 'Kamrup Metropolitan' ? `
+          <div style="font-size: 9px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; padding: 4px; border-radius: 4px; margin-bottom: 6px;">
+            <b>Urban Limitation:</b> Shares Fold 4 (GroupKFold AUC: 0.6054, weakest fold). Measures physical riverine susceptibility, unmonitored for Guwahati city street drain blockages.
+          </div>
+        ` : ''}
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border-top: 1px solid #f1f5f9; padding-top: 4px; font-size: 10px; color: #475569;">
+          <div>Elevation: <b>${props.elevation_mean?.toFixed(1)}m</b></div>
+          <div>Dist to River: <b>${props.dist_to_river_m?.toFixed(0)}m</b></div>
+        </div>
+      </div>
+    `;
+
+    layer.bindTooltip(popupHtml, { sticky: true });
+    layer.bindPopup(popupHtml);
   };
 
   return (

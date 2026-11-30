@@ -179,5 +179,155 @@
     "rain_30d_mm"
   ],
   "total_training_samples": 438988,
-  "validation_strategy": "5-fold District GroupKFold (unseen district evaluation)"
+  "validation_strategy": "5-fold District GroupKFold (unseen district evaluation)",
+  "district_metrics": {
+    "Barpeta": {
+      "district": "Barpeta",
+      "threshold": 0.5,
+      "total_samples": 66366,
+      "base_rate": 0.4001,
+      "positive_count": 26551,
+      "predicted_positive_count": 21571,
+      "precision": 0.7579,
+      "recall": 0.6157,
+      "f1": 0.6794,
+      "auc": 0.8658,
+      "pr_auc": 0.7978,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 4,
+        "fold_auc": 0.6054,
+        "shared_with": [
+          "Kamrup Metropolitan"
+        ]
+      }
+    },
+    "Dhemaji": {
+      "district": "Dhemaji",
+      "threshold": 0.5,
+      "total_samples": 41302,
+      "base_rate": 0.1392,
+      "positive_count": 5751,
+      "predicted_positive_count": 66,
+      "precision": 0.9545,
+      "recall": 0.011,
+      "f1": 0.0217,
+      "auc": 0.8455,
+      "pr_auc": 0.5558,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 5,
+        "fold_auc": 0.7104,
+        "shared_with": [
+          "Morigaon"
+        ]
+      }
+    },
+    "Dhubri": {
+      "district": "Dhubri",
+      "threshold": 0.5,
+      "total_samples": 80406,
+      "base_rate": 0.3223,
+      "positive_count": 25918,
+      "predicted_positive_count": 29556,
+      "precision": 0.6535,
+      "recall": 0.7452,
+      "f1": 0.6963,
+      "auc": 0.8808,
+      "pr_auc": 0.7705,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 2,
+        "fold_auc": 0.7434,
+        "shared_with": []
+      }
+    },
+    "Dima Hasao": {
+      "district": "Dima Hasao",
+      "threshold": 0.5,
+      "total_samples": 72633,
+      "base_rate": 0.0126,
+      "positive_count": 912,
+      "predicted_positive_count": 24,
+      "precision": 0.9583,
+      "recall": 0.0252,
+      "f1": 0.0491,
+      "auc": 0.9908,
+      "pr_auc": 0.6685,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 3,
+        "fold_auc": 0.7004,
+        "shared_with": []
+      }
+    },
+    "Kamrup Metropolitan": {
+      "district": "Kamrup Metropolitan",
+      "threshold": 0.5,
+      "total_samples": 19980,
+      "base_rate": 0.1349,
+      "positive_count": 2695,
+      "predicted_positive_count": 2486,
+      "precision": 0.4155,
+      "recall": 0.3833,
+      "f1": 0.3988,
+      "auc": 0.8577,
+      "pr_auc": 0.4414,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 4,
+        "fold_auc": 0.6054,
+        "shared_with": [
+          "Barpeta"
+        ]
+      }
+    },
+    "Morigaon": {
+      "district": "Morigaon",
+      "threshold": 0.5,
+      "total_samples": 44550,
+      "base_rate": 0.3818,
+      "positive_count": 17011,
+      "predicted_positive_count": 9661,
+      "precision": 0.7933,
+      "recall": 0.4505,
+      "f1": 0.5747,
+      "auc": 0.863,
+      "pr_auc": 0.78,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 5,
+        "fold_auc": 0.7104,
+        "shared_with": [
+          "Dhemaji"
+        ]
+      }
+    },
+    "Nagaon": {
+      "district": "Nagaon",
+      "threshold": 0.5,
+      "total_samples": 113751,
+      "base_rate": 0.0972,
+      "positive_count": 11056,
+      "predicted_positive_count": 50,
+      "precision": 0.98,
+      "recall": 0.0044,
+      "f1": 0.0088,
+      "auc": 0.9017,
+      "pr_auc": 0.5322,
+      "reliability_label": "High",
+      "reliability_basis": "district",
+      "group_kfold": {
+        "fold": 1,
+        "fold_auc": 0.7193,
+        "shared_with": []
+      }
+    }
+  }
 }

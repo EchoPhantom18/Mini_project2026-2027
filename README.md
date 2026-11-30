@@ -15,10 +15,11 @@
 
 **JALDHRISHTI** is an end-to-end disaster management platform designed for the flood-prone floodplains of Assam, India. It combines calibrated machine learning, satellite remote sensing, hydrological analysis, and risk-weighted graph routing to provide:
 
-1. **Hyperlocal Flood Risk Forecasting**: 0–100 risk score per 1 km × 1 km grid zone (20,464 zones across 7 Assam study districts) based on topography, river proximity, drainage density, and multi-day antecedent rainfall.
-2. **Safe Evacuation Routing**: Dynamic Dijkstra/A* routing where road costs penalize flood exposure, steering evacuees away from hazardous routes and automatically detouring around critical submerged roads.
-3. **Emergency Shelter Recommendation**: Multi-criteria ranking prioritizing shelters by proximity, live enclosing zone flood safety, SRTM DEM elevation, and available bed capacity.
-4. **Citizen SOS Distress Management & Triage**: Authority triage queue ranking distress calls by calculated urgency (water depth, elderly, infants, medical emergencies, zone flood risk) with rescue team dispatch management.
+1. **Hyperlocal Flood Risk Forecasting**: 0–100 empirical susceptibility index per 1 km × 1 km grid zone (20,464 zones across 7 Assam study districts) based on topography, river proximity, drainage density, and multi-day antecedent rainfall. (Never interpreted as flood probability). Includes per-district reliability badges (High/Moderate/Low) and percentile ranks.
+2. **Safe Evacuation Routing**: Dynamic Dijkstra/A* routing where road costs penalize flood susceptibility: follows mapped OSM roads; passability not verified on ground.
+3. **Emergency Shelter Recommendation & Verification**: Multi-criteria ranking prioritizing shelters by proximity, demo enclosing zone flood susceptibility, SRTM DEM elevation, and demo bed capacity. Includes an append-only verification workflow confirming physical existence/location.
+4. **Citizen SOS Distress Management & Triage**: Authority triage queue with hand-authored demo urgency scores (water depth, elderly, infants, medical emergencies, zone flood susceptibility) with rescue team dispatch management.
+5. **Multi-Agent Decision Support**: Emergency Coordinator orchestrating Flood Risk Analyst (with on-demand SHAP attribution) and Evacuation & Shelter Planner. Includes scientific guardrails and the Kamrup urban drainage limitation.
 
 ---
 
@@ -93,17 +94,21 @@ All **52/52 tests** execute in under 10 seconds.
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | System health check and model status |
-| `POST` | `/predict` | Predicts 0–100 calibrated flood risk for physical features |
-| `GET` | `/zones` | Returns GeoJSON FeatureCollection with live zone risk scores |
-| `POST` | `/route` | Computes shortest path vs flood-safe evacuation route |
-| `GET` | `/shelters` | Lists relief shelters with live capacity & DEM elevation |
+| `POST` | `/predict` | Predicts 0–100 calibrated flood risk susceptibility for physical features (not a probability) |
+| `GET` | `/zones` | Returns GeoJSON FeatureCollection with demo zone risk scores, reliability badges & percentile ranks |
+| `POST` | `/route` | Computes shortest path vs flood-safe evacuation route (follows mapped OSM roads; passability not verified) |
+| `GET` | `/shelters` | Lists designated relief shelters with verification status & demo capacity |
 | `GET` | `/shelters/recommend` | Multi-criteria ranking of nearest & safest emergency shelters |
-| `POST` | `/sos` | Submits emergency rescue request with urgency scoring |
-| `GET` | `/sos/triage` | Ranked priority rescue queue for emergency responders (NDRF/SDRF) |
+| `POST` | `/api/verify/{type}/{id}` | Authority verification workflow logging physical facility confirmation |
+| `POST` | `/api/unverify/{type}/{id}` | Authority revocation workflow resetting facility to unverified |
+| `GET` | `/api/verification/summary` | Real-time counts of verified, stale, and unverified facilities |
+| `POST` | `/sos` | Submits emergency rescue request with hand-authored demo urgency scoring |
+| `GET` | `/sos/triage` | Priority rescue queue for emergency responders with hand-authored demo values |
 | `PATCH` | `/sos/{id}/status` | Dispatches rescue unit, sets ETA, and updates operational lifecycle |
+| `POST` | `/agents/query` | Multi-Agent AI system with on-demand SHAP and decision-support report |
 | `GET` | `/simulate/presets` | Predefined disaster drill simulation presets |
 | `POST` | `/simulate` | Executes what-if flood scenario modeling and cascade impact analysis |
-| `GET` | `/model/metrics` | Returns measured GroupKFold validation metrics |
+| `GET` | `/model/metrics` | Returns measured GroupKFold validation metrics and per-district metrics |
 
 ---
 

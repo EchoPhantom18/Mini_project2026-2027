@@ -19,6 +19,7 @@ from ml.config import (
     STATIC_FEATURES_PATH,
     FEATURE_COLUMNS
 )
+from ml.reliability_config import get_district_reliability, KAMRUP_URBAN_LIMITATION
 
 # Global in-memory cache
 _MODEL_PAYLOAD: Optional[Dict[str, Any]] = None
@@ -164,6 +165,17 @@ def get_zones_with_risk(
     active_df["risk_score"] = np.round(probs * 100.0, 1)
     active_df["risk_level"] = [classify_risk(s) for s in active_df["risk_score"]]
 
+    # Phase 2: Compute percentile rank strictly within each district using existing scores
+    active_df["percentile_rank"] = np.round(
+        active_df.groupby("district")["risk_score"].rank(pct=True, method="average") * 100.0, 1
+    )
+
+    # Attach reliability labels and basis based on stored evaluation metrics
+    unique_dists = active_df["district"].unique()
+    rel_map = {d: get_district_reliability(d) for d in unique_dists}
+    active_df["reliability_label"] = active_df["district"].map(lambda d: rel_map[d]["reliability_label"])
+    active_df["reliability_basis"] = active_df["district"].map(lambda d: rel_map[d]["reliability_basis"])
+
     # Build lookup dictionary: zone_id -> scored attributes
     score_lookup = active_df.set_index("zone_id").to_dict(orient="index")
 
@@ -186,6 +198,9 @@ def get_zones_with_risk(
                 "rain_30d_mm": r30,
                 "risk_score": z_data["risk_score"],
                 "risk_level": z_data["risk_level"],
+                "reliability_label": z_data["reliability_label"],
+                "reliability_basis": z_data["reliability_basis"],
+                "percentile_rank": z_data["percentile_rank"],
                 "centroid_lat": z_data["centroid_lat"],
                 "centroid_lon": z_data["centroid_lon"],
                 "simulated": simulated
@@ -198,10 +213,13 @@ def get_zones_with_risk(
 
     # Summary statistics for the response envelope
     scores = active_df["risk_score"].values
+    target_dist_rel = rel_map.get(district, rel_map.get(unique_dists[0] if len(unique_dists) > 0 else ""))
     summary = {
         "total_zones": len(filtered_features),
         "district": district if district else "All",
         "rain_inputs_mm": {"7d": r7, "15d": r15, "30d": r30},
+        "reliability": target_dist_rel,
+        "urban_waterlogging_limitation": KAMRUP_URBAN_LIMITATION if (district and district.lower() == "kamrup metropolitan") else None,
         "risk_breakdown": {
             "Safe": int((active_df["risk_level"] == "Safe").sum()),
             "Moderate": int((active_df["risk_level"] == "Moderate").sum()),
@@ -253,12 +271,34 @@ def get_single_zone_info(
 
     score, level, conf = predict_single(features)
 
+    # Calculate percentile rank within this district
+    district_mask = _STATIC_FEATURES_DF["district"] == row["district"]
+    district_df = _STATIC_FEATURES_DF[district_mask].copy()
+    district_df["rain_7d_mm"] = min(r7, 100.0)
+    district_df["rain_15d_mm"] = min(r15, 200.0)
+    district_df["rain_30d_mm"] = min(r30, 380.0)
+
+    model = _MODEL_PAYLOAD["model"]
+    dist_probs = model.predict_proba(district_df[FEATURE_COLUMNS])[:, 1]
+    if r7 > 65.0:
+        dist_probs = np.clip(dist_probs * ((r7 / 65.0) ** 0.5), 0.0, 1.0)
+    elif r7 < 65.0:
+        dist_probs = np.clip(dist_probs * max(0.1, (r7 / 65.0) ** 0.5), 0.0, 1.0)
+    dist_scores = np.round(dist_probs * 100.0, 1)
+
+    pct_rank = round(float((dist_scores <= score).mean() * 100.0), 1)
+    rel_info = get_district_reliability(row["district"])
+
     return {
         "zone_id": zone_id,
         "district": row["district"],
         "risk_score": score,
         "risk_level": level,
         "confidence": conf,
+        "reliability_label": rel_info["reliability_label"],
+        "reliability_basis": rel_info["reliability_basis"],
+        "percentile_rank": pct_rank,
+        "urban_waterlogging_limitation": KAMRUP_URBAN_LIMITATION if row["district"].lower() == "kamrup metropolitan" else None,
         "physical_features": features,
         "centroid": {
             "lat": row["centroid_lat"],
