@@ -417,7 +417,7 @@ export default function App() {
   };
 
   // Authority: Safe Evacuation Route Calculation
-  const handleCalculateRoute = async (startLat, startLon, endLat, endLon, alpha = 15.0) => {
+  const handleCalculateRoute = useCallback(async (startLat, startLon, endLat, endLon, alpha = 15.0) => {
     setRoutingLoading(true);
     try {
       const res = await calculateRoute(startLat, startLon, endLat, endLon, alpha);
@@ -428,7 +428,20 @@ export default function App() {
     } finally {
       setRoutingLoading(false);
     }
-  };
+  }, []);
+
+  const handleMapSelectLocation = useCallback(
+    (lat, lon) => handleSelectCitizenLocation(lat, lon, 'Selected point on map'),
+    [handleSelectCitizenLocation]
+  );
+
+  const handleSetRouteEnd = useCallback(
+    (lat, lon) => handleCalculateRoute(26.1812, 91.7510, lat, lon, 15.0),
+    [handleCalculateRoute]
+  );
+
+  const selectedCitizenShelterId =
+    (shelterRecommendations?.recommended_shelters || []).slice(0, 2)[shelterIndex]?.id ?? null;
 
   // Submit Citizen SOS
   const handleSubmitSOS = async (data) => {
@@ -696,16 +709,14 @@ export default function App() {
             zonesGeoJSON={mapCompareMode === 'before' && baselineZonesGeoJSON ? baselineZonesGeoJSON : zonesGeoJSON}
             shelters={shelters}
             recommendedShelters={shelterRecommendations?.recommended_shelters}
-            selectedShelterId={(shelterRecommendations?.recommended_shelters || []).slice(0, 2)[shelterIndex]?.id ?? null}
+            selectedShelterId={selectedCitizenShelterId}
             sosRequests={sosRequests}
             routeData={routeData}
             routeMode={routeMode}
             userLocation={userLocation}
             userAreaRisk={userAreaRisk}
-            onMapSelectLocation={(lat, lon) =>
-              handleSelectCitizenLocation(lat, lon, 'Selected point on map')
-            }
-            onSelectZone={(props) => setSelectedZone(props)}
+            onMapSelectLocation={handleMapSelectLocation}
+            onSelectZone={setSelectedZone}
             recenterCoords={recenterCoords}
             activeScenario={activeScenario}
             simulationResult={simulationResult}
@@ -714,9 +725,7 @@ export default function App() {
             onResetScenario={handleResetScenario}
             selectedSOSId={selectedSOSId}
             onSelectSOS={handleSelectSOS}
-            onSetRouteEnd={(lat, lon) => {
-              handleCalculateRoute(26.1812, 91.7510, lat, lon, 15.0);
-            }}
+            onSetRouteEnd={handleSetRouteEnd}
           />
 
           {/* Zone Inspector Modal: Authority Mode Only */}

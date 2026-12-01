@@ -11,38 +11,50 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-// Custom Shelter Icon (Blue)
-const createShelterIcon = (isNearest = false) => {
-  return L.divIcon({
-    className: 'custom-shelter-marker',
-    html: `
-      <div style="background-color: ${isNearest ? '#059669' : '#2563eb'}; color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px rgba(0,0,0,0.25); border: 2px solid white; font-size: 14px;">
-        <span>🏠</span>
-      </div>
-    `,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
-    popupAnchor: [0, -18]
-  });
-};
+// Cached static & memoized Leaflet icons (prevents Marker DOM recreation on every render)
+const SHELTER_ICON_NEAREST = L.divIcon({
+  className: 'custom-shelter-marker',
+  html: `
+    <div style="background-color: #059669; color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px rgba(0,0,0,0.25); border: 2px solid white; font-size: 14px;">
+      <span>🏠</span>
+    </div>
+  `,
+  iconSize: [34, 34],
+  iconAnchor: [17, 17],
+  popupAnchor: [0, -18]
+});
 
-// User Location Icon ("You are here")
-const createUserIcon = () => {
-  return L.divIcon({
-    className: 'custom-user-marker',
-    html: `
-      <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
-        <div style="background-color: #2563eb; color: white; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.25); border: 2px solid white; margin-bottom: 4px;">
-          You are here
-        </div>
-        <div style="width: 16px; height: 16px; border-radius: 50%; background-color: #2563eb; border: 3px solid white; box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);"></div>
+const SHELTER_ICON_DEFAULT = L.divIcon({
+  className: 'custom-shelter-marker',
+  html: `
+    <div style="background-color: #2563eb; color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px rgba(0,0,0,0.25); border: 2px solid white; font-size: 14px;">
+      <span>🏠</span>
+    </div>
+  `,
+  iconSize: [34, 34],
+  iconAnchor: [17, 17],
+  popupAnchor: [0, -18]
+});
+
+const createShelterIcon = (isNearest = false) =>
+  isNearest ? SHELTER_ICON_NEAREST : SHELTER_ICON_DEFAULT;
+
+const USER_LOCATION_ICON = L.divIcon({
+  className: 'custom-user-marker',
+  html: `
+    <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
+      <div style="background-color: #2563eb; color: white; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.25); border: 2px solid white; margin-bottom: 4px;">
+        You are here
       </div>
-    `,
-    iconSize: [100, 42],
-    iconAnchor: [50, 34],
-    popupAnchor: [0, -34]
-  });
-};
+      <div style="width: 16px; height: 16px; border-radius: 50%; background-color: #2563eb; border: 3px solid white; box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);"></div>
+    </div>
+  `,
+  iconSize: [100, 42],
+  iconAnchor: [50, 34],
+  popupAnchor: [0, -34]
+});
+
+const createUserIcon = () => USER_LOCATION_ICON;
 
 // Mask phone numbers in UI (never show clickable tel: links for SOS placeholders)
 function maskPhone(phone) {
@@ -54,33 +66,42 @@ function maskPhone(phone) {
   return `+91-${prefix2}xxx-xxx${last2}`;
 }
 
-// Custom SOS Distress Icon (Authority view only) - Clean circle with optional selected highlight
+const SOS_ICON_CACHE = new Map();
 const createSOSIcon = (urgency, isSelected = false) => {
+  const rounded = Math.round(urgency);
+  const key = `${rounded}-${isSelected}`;
+  if (SOS_ICON_CACHE.has(key)) return SOS_ICON_CACHE.get(key);
+
   const isCritical = urgency >= 85;
   const ringStyle = isSelected
     ? 'background-color: #2563eb; border: 3px solid #ffffff; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.6), 0 4px 10px rgba(0,0,0,0.3); transform: scale(1.25); z-index: 1000;'
     : 'background-color: #dc2626; border: 2px solid white; box-shadow: 0 4px 8px rgba(220, 38, 38, 0.5);';
 
-  return L.divIcon({
+  const icon = L.divIcon({
     className: `custom-sos-marker ${isSelected ? 'sos-selected' : ''}`,
     html: `
       <div class="${isCritical && !isSelected ? 'pulse-sos' : ''}" style="${ringStyle} color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; transition: all 0.2s;">
-        <span>${Math.round(urgency)}</span>
+        <span>${rounded}</span>
       </div>
     `,
     iconSize: [34, 34],
     iconAnchor: [17, 17],
     popupAnchor: [0, -20]
   });
+  SOS_ICON_CACHE.set(key, icon);
+  return icon;
 };
 
-// Cluster icon when multiple SOS markers are close together
+const SOS_CLUSTER_CACHE = new Map();
 const createSOSClusterIcon = (count, maxUrgency, hasSelected = false) => {
+  const key = `${count}-${maxUrgency >= 85}-${hasSelected}`;
+  if (SOS_CLUSTER_CACHE.has(key)) return SOS_CLUSTER_CACHE.get(key);
+
   const ringStyle = hasSelected
     ? 'background-color: #2563eb; border: 3px solid #ffffff; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.6), 0 4px 10px rgba(0,0,0,0.3); transform: scale(1.2); z-index: 1000;'
     : 'background-color: #b91c1c; border: 2px solid white; box-shadow: 0 4px 10px rgba(185, 28, 28, 0.55);';
 
-  return L.divIcon({
+  const icon = L.divIcon({
     className: `custom-sos-cluster ${hasSelected ? 'cluster-selected' : ''}`,
     html: `
       <div class="${maxUrgency >= 85 && !hasSelected ? 'pulse-sos' : ''}" style="${ringStyle} color: white; width: 40px; height: 40px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; line-height: 1.05; transition: all 0.2s;">
@@ -92,29 +113,21 @@ const createSOSClusterIcon = (count, maxUrgency, hasSelected = false) => {
     iconAnchor: [20, 20],
     popupAnchor: [0, -22]
   });
+  SOS_CLUSTER_CACHE.set(key, icon);
+  return icon;
 };
 
-// Start & Destination Icons
-const createPointIcon = (color, label) => {
-  return L.divIcon({
-    className: 'custom-point-marker',
-    html: `
-      <div style="background-color: ${color}; color: white; padding: 4px 8px; border-radius: 12px; font-weight: bold; font-size: 11px; display: flex; align-items: center; gap: 4px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); border: 2px solid white; white-space: nowrap;">
-        <span>📍</span>
-        <span>${label}</span>
-      </div>
-    `,
-    iconSize: [80, 26],
-    iconAnchor: [40, 26],
-  });
-};
-
+const ARROW_ICON_CACHE = new Map();
 // Direction arrow icon along active route polyline (rotationDeg: 0=North, 90=East)
 const createDirectionArrowIcon = (rotationDeg, color = '#059669') => {
-  return L.divIcon({
+  const qDeg = ((Math.round(rotationDeg / 5) * 5) % 360 + 360) % 360;
+  const key = `${qDeg}-${color}`;
+  if (ARROW_ICON_CACHE.has(key)) return ARROW_ICON_CACHE.get(key);
+
+  const icon = L.divIcon({
     className: 'custom-route-arrow',
     html: `
-      <div style="width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; transform: rotate(${rotationDeg}deg); pointer-events: none;">
+      <div style="width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; transform: rotate(${qDeg}deg); pointer-events: none;">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M8 2L13.5 13L8 10.2L2.5 13L8 2Z" fill="${color}" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
         </svg>
@@ -123,6 +136,8 @@ const createDirectionArrowIcon = (rotationDeg, color = '#059669') => {
     iconSize: [18, 18],
     iconAnchor: [9, 9]
   });
+  ARROW_ICON_CACHE.set(key, icon);
+  return icon;
 };
 
 function toLatLngs(coords) {
@@ -166,22 +181,51 @@ function computeRouteArrows(latLngs, targetCount = 7) {
 
 function MapRecenter({ center }) {
   const map = useMap();
+  const lastKeyRef = useRef('');
   useEffect(() => {
-    if (center) {
-      const zoom = center[2] || 15;
-      map.setView([center[0], center[1]], zoom, { animate: true });
+    if (center && center.length >= 2) {
+      const targetZoom = center[2] || Math.max(map.getZoom(), 14);
+      const key = `${center[0].toFixed(5)},${center[1].toFixed(5)},${targetZoom}`;
+      if (key !== lastKeyRef.current) {
+        lastKeyRef.current = key;
+        map.setView([center[0], center[1]], targetZoom, { animate: true, duration: 0.35 });
+      }
     }
   }, [center, map]);
   return null;
 }
 
-// Auto-fit map bounds to active route + start/destination markers with safe padding
-function RouteFitBounds({ enabled, routeData, routeMode }) {
+// Keep Leaflet tile grid sized properly when container resizes
+function MapResizeHandler() {
   const map = useMap();
+  useEffect(() => {
+    const container = map.getContainer();
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize({ pan: false });
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [map]);
+  return null;
+}
+
+// Auto-fit map bounds ONLY when a new route destination/origin loads (not on Safe/Shortest toggle)
+function RouteFitBounds({ enabled, routeData }) {
+  const map = useMap();
+  const lastRouteKeyRef = useRef('');
 
   useEffect(() => {
-    if (!enabled || !routeData?.routes) return;
-    const active = routeMode === 'shortest' ? routeData.routes.shortest : routeData.routes.safe;
+    if (!enabled || !routeData?.routes) {
+      lastRouteKeyRef.current = '';
+      return;
+    }
+
+    const routeKey = `${routeData.start?.lat},${routeData.start?.lon}->${routeData.destination?.lat},${routeData.destination?.lon}`;
+    if (routeKey === lastRouteKeyRef.current) return;
+    lastRouteKeyRef.current = routeKey;
+
+    const active = routeData.routes.safe || routeData.routes.shortest;
     const rawCoords = active?.coordinates || active?.geojson?.geometry?.coordinates || [];
     const points = toLatLngs(rawCoords);
 
@@ -199,11 +243,12 @@ function RouteFitBounds({ enabled, routeData, routeMode }) {
           paddingTopLeft: [40, 56],
           paddingBottomRight: [40, 72],
           maxZoom: 16,
-          animate: true
+          animate: true,
+          duration: 0.35
         });
       }
     }
-  }, [enabled, routeData, routeMode, map]);
+  }, [enabled, routeData, map]);
 
   return null;
 }
@@ -242,7 +287,7 @@ function getSoftAreaColor(riskScore) {
   return '#10b981';
 }
 
-export default function MapViewer({
+export default React.memo(function MapViewer({
   viewMode = 'citizen',
   zonesGeoJSON,
   shelters,
@@ -269,6 +314,11 @@ export default function MapViewer({
   const geoJsonRef = useRef(null);
   const isCitizen = viewMode === 'citizen';
   const [isLegendExpanded, setIsLegendExpanded] = useState(false);
+
+  const zonesKey = useMemo(
+    () => JSON.stringify(zonesGeoJSON?.summary || {}),
+    [zonesGeoJSON?.summary]
+  );
 
   // In Citizen view, show only the 2 nearest shelters
   const visibleShelters = useMemo(() => {
@@ -456,7 +506,15 @@ export default function MapViewer({
       </div>
     `;
 
-    layer.bindTooltip(popupHtml, { sticky: true });
+    const compactTooltip = `
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.3; color: #0f172a;">
+        <strong>${props.zone_id}</strong> (${props.district})<br/>
+        Susceptibility: <b>${props.risk_score}/100</b> (${props.risk_level})${pctRank ? ` · ${pctRank}` : ''}<br/>
+        Reliability: <b>${relLabel}</b> (${relBasis})
+      </div>
+    `;
+
+    layer.bindTooltip(compactTooltip, { sticky: true });
     layer.bindPopup(popupHtml);
   };
 
@@ -467,18 +525,23 @@ export default function MapViewer({
         zoom={12}
         minZoom={9}
         maxZoom={18}
+        preferCanvas={true}
+        wheelDebounceTime={40}
         className={`w-full h-full ${isCitizen ? 'cursor-crosshair citizen-muted-map' : 'authority-muted-map'}`}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          keepBuffer={4}
         />
+
+        <MapResizeHandler />
 
         {/* Dynamic Map Recenter (only when no active citizen route overrides view) */}
         {recenterCoords && !(isCitizen && routeData) && <MapRecenter center={recenterCoords} />}
 
         {/* Auto-fit map bounds to active route in Citizen view */}
-        <RouteFitBounds enabled={isCitizen} routeData={routeData} routeMode={routeMode} />
+        <RouteFitBounds enabled={isCitizen} routeData={routeData} />
 
         {/* Zoom to fit all SOS markers on initial load in Authority view */}
         <SOSFitBounds markers={sosRequests} enabled={!isCitizen} />
@@ -508,7 +571,7 @@ export default function MapViewer({
         {/* AUTHORITY VIEW: Full 1 km Grid Overlay */}
         {!isCitizen && zonesGeoJSON && (
           <GeoJSON
-            key={JSON.stringify(zonesGeoJSON.summary || {})}
+            key={zonesKey}
             ref={geoJsonRef}
             data={zonesGeoJSON}
             style={styleZone}
@@ -631,10 +694,11 @@ export default function MapViewer({
             >
               {isCitizen && isSelectedCitizenShelter && (
                 <Tooltip
+                  key={`perm-${shelter.id}`}
                   permanent
                   direction={tooltipDir}
                   offset={tooltipOffset}
-                  className="bg-white/95 text-slate-900 border border-slate-300 shadow-md rounded-md px-2 py-0.5 text-[11px] font-semibold max-w-[165px] whitespace-normal text-center leading-tight"
+                  className="citizen-shelter-tooltip bg-white/95 text-slate-900 border border-slate-300 shadow-md rounded-md px-2 py-0.5 text-[11px] font-semibold"
                 >
                   <span>
                     {isNearest ? 'Nearest · ' : ''}
@@ -644,9 +708,10 @@ export default function MapViewer({
               )}
               {isCitizen && !isSelectedCitizenShelter && (
                 <Tooltip
+                  key={`hover-${shelter.id}`}
                   direction="top"
                   offset={[0, -18]}
-                  className="bg-white/95 text-slate-900 border border-slate-300 shadow-sm rounded-md px-2 py-0.5 text-[11px] font-semibold max-w-[165px] whitespace-normal text-center leading-tight"
+                  className="citizen-shelter-tooltip bg-white/95 text-slate-900 border border-slate-300 shadow-sm rounded-md px-2 py-0.5 text-[11px] font-semibold"
                 >
                   <span>
                     {isNearest ? 'Nearest · ' : ''}
@@ -983,4 +1048,4 @@ export default function MapViewer({
       )}
     </div>
   );
-}
+});

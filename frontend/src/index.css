@@ -45,7 +45,14 @@
 
 .citizen-muted-map .leaflet-tile-pane,
 .authority-muted-map .leaflet-tile-pane {
-  filter: saturate(0.28) brightness(1.06) contrast(0.92);
+  opacity: 0.85;
+}
+
+.leaflet-tooltip.citizen-shelter-tooltip {
+  white-space: normal !important;
+  max-width: 170px;
+  text-align: center;
+  line-height: 1.25;
 }
 
 /* Pulse animation for SOS markers */
