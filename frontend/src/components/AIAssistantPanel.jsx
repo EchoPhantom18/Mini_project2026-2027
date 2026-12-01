@@ -17,14 +17,20 @@ import {
   Cpu,
   RefreshCw,
   ExternalLink,
-  Home
+  Home,
+  CloudRain,
+  MessageSquareWarning,
+  Copy,
+  Check,
+  UserCheck
 } from 'lucide-react';
-import { queryMultiAgent } from '../api';
+import { queryMultiAgent, logAlertReview } from '../api';
 
 const QUICK_QUESTIONS = [
+  "Run Heavy Monsoon Surge for Kamrup Metropolitan and summarise the impact.",
+  "Draft an SMS alert for the highest-risk zone in English.",
   "Analyse high-risk zones in Kamrup Metropolitan and prepare an evacuation planning report.",
-  "Evaluate shelter capacities and safest routes from Jalukbari.",
-  "Explain contributing risk factors for critical riverfront zones."
+  "Evaluate shelter capacities and safest routes from Jalukbari."
 ];
 
 export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
@@ -34,6 +40,12 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
   const [report, setReport] = useState(null);
   const [showTraces, setShowTraces] = useState(false);
   const [approvedActions, setApprovedActions] = useState(new Set());
+  const [alertLangTab, setAlertLangTab] = useState('en');
+  const [copiedLang, setCopiedLang] = useState(null);
+  const [reviewerName, setReviewerName] = useState('');
+  const [reviewLogging, setReviewLogging] = useState(false);
+  const [reviewReceipt, setReviewReceipt] = useState(null);
+  const [reviewError, setReviewError] = useState('');
 
   const handleRunQuery = async (queryText) => {
     const text = queryText || query;
@@ -41,6 +53,9 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
 
     setLoading(true);
     setError('');
+    setReviewReceipt(null);
+    setReviewError('');
+    setAlertLangTab('en');
 
     try {
       const res = await queryMultiAgent(
@@ -57,6 +72,44 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
       setError(err.message || 'Failed to query multi-agent system');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCopyDraft = async (textToCopy, lang) => {
+    if (!textToCopy) return;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedLang(lang);
+      setTimeout(() => setCopiedLang(null), 2000);
+    } catch {
+      setCopiedLang(lang);
+      setTimeout(() => setCopiedLang(null), 2000);
+    }
+  };
+
+  const handleLogAlertReview = async (e) => {
+    e.preventDefault();
+    if (!reviewerName.trim() || !report?.alert_drafts) return;
+    const activeDraft = report.alert_drafts.drafts?.[alertLangTab] || report.alert_drafts.primary_draft;
+    if (!activeDraft) return;
+
+    setReviewLogging(true);
+    setReviewError('');
+    try {
+      const receipt = await logAlertReview({
+        reviewer_name: reviewerName.trim(),
+        channel: report.alert_drafts.channel || 'sms',
+        language: alertLangTab,
+        zone_id: report.alert_drafts.zone_id,
+        district: report.alert_drafts.district || 'Kamrup Metropolitan',
+        draft_excerpt: activeDraft.message_text || 'Draft reviewed',
+        note: 'Reviewed in Emergency AI Assistant copy-only panel'
+      });
+      setReviewReceipt(receipt);
+    } catch (err) {
+      setReviewError(err.message || 'Failed to log alert review');
+    } finally {
+      setReviewLogging(false);
     }
   };
 
@@ -91,14 +144,16 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-600 flex-wrap pt-1 border-t border-blue-200/60">
+        <div className="flex items-center gap-1.5 text-[11px] text-slate-600 flex-wrap pt-1 border-t border-blue-200/60">
           <span className="flex items-center gap-1 font-medium">
             <Cpu className="w-3.5 h-3.5 text-blue-600" />
-            <span>3 Specialist Agents:</span>
+            <span>5 Specialist Agents:</span>
           </span>
           <span className="bg-white/80 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-semibold text-[10px]">Coordinator</span>
           <span className="bg-white/80 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-semibold text-[10px]">Risk Analyst (SHAP)</span>
-          <span className="bg-white/80 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-semibold text-[10px]">Shelter & Route Planner</span>
+          <span className="bg-white/80 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-semibold text-[10px]">Shelter &amp; Route Planner</span>
+          <span className="bg-white/80 px-1.5 py-0.5 rounded border border-purple-200 text-purple-800 font-semibold text-[10px]">Scenario / What-If</span>
+          <span className="bg-white/80 px-1.5 py-0.5 rounded border border-amber-200 text-amber-800 font-semibold text-[10px]">Alert Drafter (Copy-Only)</span>
         </div>
       </div>
 
@@ -445,6 +500,268 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
             </div>
           )}
 
+          {/* Scenario / What-If Impact Card */}
+          {report.scenario_analysis && (
+            <div className="bg-white border border-purple-200 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between border-b border-purple-100 pb-2 gap-2">
+                <div>
+                  <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                    <CloudRain className="w-4 h-4 text-purple-600" />
+                    <span>What-If Scenario Impact: {report.scenario_analysis.scenario_label || 'Demo Presets'}</span>
+                  </h4>
+                  <p className="text-[10px] text-slate-500">
+                    Modelled risk-score shifts only (not flood probability, depth, or timing).
+                  </p>
+                </div>
+                <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300 uppercase shrink-0">
+                  SIMULATED
+                </span>
+              </div>
+
+              {report.scenario_analysis.mode === 'list' ? (
+                <div className="space-y-1.5">
+                  {report.scenario_analysis.presets?.map((p) => (
+                    <div key={p.id} className="p-2 rounded-lg bg-purple-50/60 border border-purple-200/80 text-[11px] flex items-center justify-between">
+                      <span className="font-bold text-slate-800">{p.name}</span>
+                      <span className="font-mono text-[10px] text-purple-900">
+                        {p.rain_7d_mm} / {p.rain_15d_mm} / {p.rain_30d_mm} mm
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {report.scenario_analysis.assumed_rainfall_mm && (
+                    <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-between flex-wrap gap-2 text-[11px]">
+                      <span className="font-semibold text-purple-950">Assumed Rainfall Input:</span>
+                      <span className="font-mono font-bold text-purple-900">
+                        7d: {report.scenario_analysis.assumed_rainfall_mm.rain_7d_mm} mm | 15d: {report.scenario_analysis.assumed_rainfall_mm.rain_15d_mm} mm | 30d: {report.scenario_analysis.assumed_rainfall_mm.rain_30d_mm} mm
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-slate-500 block uppercase">Zones Re-scored</span>
+                      <span className="text-base font-extrabold text-slate-900">
+                        {report.scenario_analysis.zones_rescored ?? 0}
+                      </span>
+                    </div>
+                    <div className="p-2 bg-red-50 border border-red-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-red-700 block uppercase">High/Crit Change</span>
+                      <span className="text-base font-extrabold text-red-900">
+                        {(report.scenario_analysis.high_risk_zone_delta ?? 0) >= 0
+                          ? `+${report.scenario_analysis.high_risk_zone_delta ?? 0}`
+                          : report.scenario_analysis.high_risk_zone_delta}
+                      </span>
+                    </div>
+                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-amber-700 block uppercase">Mean Score Delta</span>
+                      <span className="text-base font-extrabold text-amber-900">
+                        {(report.scenario_analysis.mean_risk_score_change ?? 0) >= 0
+                          ? `+${report.scenario_analysis.mean_risk_score_change ?? 0}`
+                          : report.scenario_analysis.mean_risk_score_change}
+                      </span>
+                    </div>
+                  </div>
+
+                  {report.scenario_analysis.top_changed_zones?.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Top Zones by Score Shift:</span>
+                      <div className="space-y-1">
+                        {report.scenario_analysis.top_changed_zones.slice(0, 4).map((z, idx) => (
+                          <div key={idx} className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                            <span className="font-bold text-slate-800">{z.zone_id}</span>
+                            <span className="font-mono text-slate-600">
+                              {z.baseline_score} -&gt; <b className="text-slate-900">{z.simulated_score}</b>{' '}
+                              <span className="text-red-700 font-bold">({z.score_delta >= 0 ? `+${z.score_delta}` : z.score_delta})</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {report.scenario_analysis.shelters_in_newly_high_risk_zones?.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-1">
+                      <span className="font-bold block">Shelters in Newly High-Risk Zones:</span>
+                      <p>
+                        {report.scenario_analysis.shelters_in_newly_high_risk_zones
+                          .map((s) => `${s.name} (${s.zone_id})`)
+                          .join(', ')}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {report.scenario_analysis.preset_note && (
+                <p className="text-[10px] text-slate-500 italic leading-snug">
+                  {report.scenario_analysis.preset_note}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Citizen Alert Drafts Panel (Copy-Only, No Send Button) */}
+          {report.alert_drafts && (() => {
+            const draftsMap = report.alert_drafts.drafts || {};
+            const activeDraft = draftsMap[alertLangTab] || report.alert_drafts.primary_draft || {};
+            const isSms = (report.alert_drafts.channel || 'sms') === 'sms';
+            const charCount = activeDraft.char_count ?? (activeDraft.message_text?.length || 0);
+            const overLimit = isSms && charCount > 160;
+            const isUnavailable = activeDraft.status === 'unavailable' || activeDraft.status === 'not_requested';
+            const isRejected = activeDraft.status === 'rejected';
+
+            return (
+              <div className="bg-white border border-amber-300 rounded-2xl p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between border-b border-amber-100 pb-2 gap-2">
+                  <div>
+                    <h4 className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                      <MessageSquareWarning className="w-4 h-4 text-amber-600" />
+                      <span>Citizen Alert Drafts ({report.alert_drafts.zone_id})</span>
+                    </h4>
+                    <p className="text-[10px] text-slate-500">
+                      Copy-only advisory drafts. No SMS/push send integration exists.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300 uppercase">
+                      {isSms ? 'SMS' : 'App Alert'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 uppercase">
+                      COPY ONLY
+                    </span>
+                  </div>
+                </div>
+
+                {/* Language Tabs */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+                    {[
+                      { id: 'en', label: 'English' },
+                      { id: 'hi', label: 'Hindi' },
+                      { id: 'as', label: 'Assamese' }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setAlertLangTab(tab.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                          alertLangTab === tab.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {isSms && !isUnavailable && (
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        overLimit
+                          ? 'bg-red-50 text-red-800 border-red-300'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      {charCount} / 160 chars
+                    </span>
+                  )}
+                </div>
+
+                {/* Mandatory Warnings */}
+                {report.alert_drafts.reviewer_warnings?.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1 text-[11px] text-amber-950">
+                    {report.alert_drafts.reviewer_warnings.map((w, wi) => (
+                      <p key={wi} className="leading-snug flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <span>{w}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {/* Draft Text Box */}
+                <div className={`p-3 rounded-xl border text-xs space-y-2 ${
+                  isRejected
+                    ? 'bg-red-50 border-red-300 text-red-900'
+                    : isUnavailable
+                    ? 'bg-slate-50 border-slate-200 text-slate-500 italic'
+                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                }`}>
+                  {activeDraft.scenario_label && !isUnavailable && (
+                    <div className="text-[10px] font-bold uppercase text-purple-800 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded inline-block">
+                      {activeDraft.scenario_label}
+                    </div>
+                  )}
+
+                  <p className="font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap select-all">
+                    {activeDraft.message_text || 'No draft text available.'}
+                  </p>
+
+                  {!isUnavailable && (
+                    <div className="pt-1.5 border-t border-slate-200 text-[10px] font-semibold text-slate-600 space-y-0.5">
+                      <p>{activeDraft.review_label || 'MACHINE-DRAFTED - requires human review before sending'}</p>
+                      {alertLangTab !== 'en' && (
+                        <p>{activeDraft.translation_label || 'machine-translated, needs native-speaker review'}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Copy Button (Explicitly Copy-Only — NO Send button) */}
+                {!isUnavailable && !isRejected && (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyDraft(activeDraft.full_text || activeDraft.message_text, alertLangTab)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] transition"
+                    >
+                      {copiedLang === alertLangTab ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedLang === alertLangTab ? 'Copied Draft to Clipboard' : 'Copy Draft for Manual Review'}</span>
+                    </button>
+                    <span className="text-[10px] text-slate-500 italic">No automated send capability</span>
+                  </div>
+                )}
+
+                {/* Reviewed-By Audit Log Form */}
+                <form onSubmit={handleLogAlertReview} className="pt-2 border-t border-slate-200 space-y-2">
+                  <label className="text-[10px] font-bold uppercase text-slate-600 block">
+                    Human Review Audit Sign-Off (logs reviewer &amp; timestamp only):
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={reviewerName}
+                      onChange={(e) => setReviewerName(e.target.value)}
+                      placeholder="Reviewed by (Officer Name)"
+                      className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={reviewLogging || reviewerName.trim().length < 2 || isUnavailable || isRejected}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] transition shrink-0"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>{reviewLogging ? 'Logging...' : 'Log Review'}</span>
+                    </button>
+                  </div>
+                  {reviewError && <p className="text-[11px] text-red-700 font-medium">{reviewError}</p>}
+                  {reviewReceipt && (
+                    <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        Audit #{reviewReceipt.audit_id} logged by <b>{reviewReceipt.reviewed_by}</b> at {reviewReceipt.reviewed_at} (copy-only).
+                      </span>
+                    </div>
+                  )}
+                </form>
+              </div>
+            );
+          })()}
+
           {/* Tool Traces & Verified Data Sources Accordion */}
           {report.tool_traces && report.tool_traces.length > 0 && (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
@@ -464,9 +781,16 @@ export default function AIAssistantPanel({ activeScenario, onPanToLocation }) {
                 <div className="p-3.5 pt-0 space-y-2 border-t border-slate-200/80">
                   {report.tool_traces.map((trace, i) => (
                     <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-[11px] gap-2">
                         <span className="font-bold text-blue-900 font-mono">{trace.tool_name}</span>
-                        <span className="text-[10px] text-slate-500 font-mono">{trace.execution_time_ms} ms</span>
+                        <div className="flex items-center gap-1.5">
+                          {trace.data_status && (
+                            <span className="text-[9px] uppercase font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {trace.data_status}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-500 font-mono">{trace.execution_time_ms} ms</span>
+                        </div>
                       </div>
                       <p className="text-[11px] text-slate-700 font-medium">
                         {trace.output_summary}

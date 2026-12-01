@@ -252,3 +252,20 @@ export async function fetchVerificationHistory(entityType, entityId) {
   return res.json();
 }
 
+export async function logAlertReview({ reviewer_name, channel, language, zone_id, district, draft_excerpt, note }, authorityKey = DEFAULT_AUTHORITY_KEY) {
+  const res = await fetch(`${API_BASE}/api/alerts/review`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Authority-Key": authorityKey
+    },
+    body: JSON.stringify({ reviewer_name, channel, language, zone_id, district, draft_excerpt, note })
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to log alert review");
+  }
+  return res.json();
+}
+

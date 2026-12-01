@@ -909,8 +909,56 @@ def get_model_evaluation_metrics():
 # ===========================================================================
 # Multi-Agent AI Decision-Support System Endpoints
 # ===========================================================================
-from backend.agents.schemas import AgentQueryRequest, AgentQueryResponse
+from backend.agents.schemas import AgentQueryRequest, AgentQueryResponse, AlertReviewRequest
 from backend.agents.coordinator import run_emergency_coordinator
+from backend.agents.guardrails import sanitize_untrusted_text
+
+
+@app.post("/api/alerts/review", tags=["Multi-Agent System"])
+def log_alert_review(
+    request: AlertReviewRequest,
+    db: Session = Depends(get_db),
+    auth: str = Depends(require_authority),
+):
+    """
+    Logs human reviewer sign-off for a copy-only AI-drafted alert into the append-only audit log.
+    No sending or publishing takes place.
+    """
+    reviewer = sanitize_untrusted_text(request.reviewer_name, max_len=80)
+    if len(reviewer) < 2:
+        raise HTTPException(status_code=400, detail="Valid reviewer_name is required.")
+
+    now = datetime.utcnow()
+    entity_id = request.zone_id or request.district or "unknown"
+    excerpt = sanitize_untrusted_text(request.draft_excerpt, max_len=180)
+    note_parts = [f"Reviewed {request.channel}/{request.language} draft: {excerpt}"]
+    if request.note:
+        note_parts.append(f"Note: {sanitize_untrusted_text(request.note, max_len=120)}")
+
+    log_entry = VerificationLog(
+        entity_type="alert_draft",
+        entity_id=str(entity_id),
+        action="reviewed",
+        by=reviewer,
+        at=now,
+        source=f"{request.channel}:{request.language}",
+        note=" | ".join(note_parts),
+    )
+    db.add(log_entry)
+    db.commit()
+    db.refresh(log_entry)
+
+    return {
+        "status": "logged",
+        "copy_only": True,
+        "audit_id": log_entry.id,
+        "entity_type": "alert_draft",
+        "entity_id": log_entry.entity_id,
+        "reviewed_by": reviewer,
+        "reviewed_at": now.isoformat() + "Z",
+        "channel": request.channel,
+        "language": request.language,
+    }
 
 
 @app.post("/agents/query", response_model=AgentQueryResponse, tags=["Multi-Agent System"])
@@ -955,13 +1003,27 @@ def get_agents_status():
                 "name": "Evacuation & Shelter Planner Agent",
                 "role": "NetworkX Risk-Weighted Routing & Shelter Capacity Auditor",
                 "status": "ready"
+            },
+            {
+                "id": "scenario_analyst",
+                "name": "Scenario / What-If Agent",
+                "role": "Hypothetical Rainfall Re-scoring & Preset Comparison (Simulated)",
+                "status": "ready"
+            },
+            {
+                "id": "alert_drafter",
+                "name": "Citizen Alert Drafting Agent",
+                "role": "Copy-Only Multilingual Alert Drafting with Verification & Length Guardrails",
+                "status": "ready"
             }
         ],
         "explainability": "SHAP TreeExplainer (Enabled)",
         "guardrails_active": [
             "Risk scores are never interpreted as physical flood probability",
             "Evacuation paths are never extrapolated across unmapped terrain",
-            "All operational actions require human authority sign-off"
+            "Scenario outputs carry data_status='simulated' with explicit assumed rainfall",
+            "Alert drafting is strictly copy-only; no auto-send or messaging integration exists",
+            "All operational actions and drafted alerts require human authority sign-off"
         ]
     }
 

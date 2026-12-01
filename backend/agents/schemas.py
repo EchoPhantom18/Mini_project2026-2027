@@ -14,6 +14,17 @@ class AgentQueryRequest(BaseModel):
     simulated: Optional[bool] = Field(False, description="Whether this query runs on a simulated scenario")
 
 
+class ToolResult(BaseModel):
+    """Standardized tool output envelope carrying data_status and provenance."""
+    tool_name: str
+    status: str  # "success" | "warning" | "error"
+    data_status: str  # "verified" | "stale" | "unverified" | "simulated"
+    data: Dict[str, Any] = {}
+    data_source: str
+    execution_ms: float
+    warnings: List[str] = []
+
+
 class ToolTrace(BaseModel):
     tool_name: str
     agent: str
@@ -22,6 +33,7 @@ class ToolTrace(BaseModel):
     output_summary: str
     data_source: str
     execution_time_ms: float
+    data_status: Optional[str] = None
 
 
 class RecommendedAction(BaseModel):
@@ -30,6 +42,17 @@ class RecommendedAction(BaseModel):
     action: str
     rationale: str
     requires_human_signoff: bool = True
+
+
+class AlertReviewRequest(BaseModel):
+    """Audit log payload when a human operator marks an AI-drafted alert as reviewed."""
+    reviewer_name: str = Field(..., min_length=2, description="Human operator reviewing the draft")
+    channel: str = Field(default="sms", description="sms or app_notification")
+    language: str = Field(default="en", description="en, hi, or as")
+    zone_id: Optional[str] = Field(default=None, description="Target zone ID")
+    district: str = Field(default="Kamrup Metropolitan")
+    draft_excerpt: str = Field(..., min_length=5, description="Excerpt of the reviewed draft")
+    note: Optional[str] = Field(default=None)
 
 
 class AgentQueryResponse(BaseModel):
@@ -41,6 +64,8 @@ class AgentQueryResponse(BaseModel):
     summary: str
     risk_analysis: Optional[Dict[str, Any]] = None
     evacuation_plan: Optional[Dict[str, Any]] = None
+    scenario_analysis: Optional[Dict[str, Any]] = None
+    alert_drafts: Optional[Dict[str, Any]] = None
     conflicts_detected: List[str]
     limitations_and_warnings: List[str]
     recommended_actions: List[RecommendedAction]

@@ -134,6 +134,7 @@ def run_flood_simulation(
 
     # 4. Zone Transition and Delta Analysis
     deltas = []
+    zone_deltas = []
     newly_critical_zones = []
     newly_high_risk_zones = []
 
@@ -145,11 +146,21 @@ def run_flood_simulation(
         b_lvl = base_levels.get(zid, "Safe")
         s_lvl = sim_levels.get(zid, "Safe")
 
+        zone_deltas.append({
+            "zone_id": zid,
+            "baseline_score": round(float(base_score), 1),
+            "simulated_score": round(float(sim_score), 1),
+            "score_delta": delta,
+            "baseline_level": b_lvl,
+            "simulated_level": s_lvl
+        })
+
         if s_lvl == "Critical" and b_lvl != "Critical":
             newly_critical_zones.append(zid)
         elif s_lvl == "High" and b_lvl in ["Safe", "Moderate"]:
             newly_high_risk_zones.append(zid)
 
+    zone_deltas.sort(key=lambda x: abs(x["score_delta"]), reverse=True)
     mean_delta = round(float(np.mean(deltas)), 1) if deltas else 0.0
     max_delta = round(float(np.max(deltas)), 1) if deltas else 0.0
 
@@ -211,11 +222,13 @@ def run_flood_simulation(
             compromised_shelters.append({
                 "id": s.id,
                 "name": s.name,
+                "zone_id": s.zone_id,
                 "capacity": s.capacity,
                 "baseline_zone_risk": base_z_risk,
                 "simulated_zone_risk": sim_z_risk,
+                "newly_high_risk": base_z_risk < 50.0,
                 "elevation_m": round(s.elevation_m, 1),
-                "threat_level": "Critical Inundation Hazard" if sim_z_risk >= 75.0 else "High Flood Water Proximity"
+                "threat_level": "Critical Risk Zone" if sim_z_risk >= 75.0 else "High Risk Zone"
             })
 
     # 7. SOS Urgency Impact Assessment
@@ -250,7 +263,8 @@ def run_flood_simulation(
             "max_risk_increase": max_delta,
             "newly_critical_zones_count": len(newly_critical_zones),
             "newly_high_risk_zones_count": len(newly_high_risk_zones),
-            "newly_critical_zone_ids": newly_critical_zones[:10]  # sample
+            "newly_critical_zone_ids": newly_critical_zones[:10],
+            "top_changed_zones": zone_deltas[:10]
         },
         "road_network_impact": {
             "total_network_edges": total_edges,
