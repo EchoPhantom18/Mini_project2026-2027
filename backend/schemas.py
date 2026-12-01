@@ -297,7 +297,7 @@ class ShelterRecommendationRequest(BaseModel):
     lon: float = Field(..., ge=88.0, le=97.0, description="Citizen GPS Longitude")
     district: str = Field(default="Kamrup Metropolitan", description="District context")
     limit: int = Field(default=3, ge=1, le=10, description="Number of top shelters to recommend")
-    max_distance_km: float = Field(default=30.0, ge=1.0, le=100.0, description="Search radius in kilometers")
+    max_distance_km: float = Field(default=12.0, ge=1.0, le=100.0, description="Search radius in kilometers")
     include_route: bool = Field(default=True, description="Whether to include safe evacuation route to top shelter")
     rain_7d: Optional[float] = Field(default=None, description="Optional what-if 7-day rainfall")
     rain_15d: Optional[float] = Field(default=None, description="Optional what-if 15-day rainfall")

@@ -65,7 +65,12 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
       });
       setSubmittedResult(res);
     } catch (err) {
-      setSubmitError(err?.message || 'Failed to submit SOS');
+      const msg = err?.message;
+      setSubmitError(
+        msg && msg !== '[object Object]'
+          ? msg
+          : 'Could not submit request. Check that your name has at least 2 characters, phone has 8+ digits, and coordinates are valid.'
+      );
     } finally {
       setLoading(false);
     }
@@ -79,7 +84,6 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
           setLon(pos.coords.longitude.toFixed(4));
         },
         () => {
-          // Default to central Guwahati if GPS denied
           setLat('26.1554');
           setLon('91.6631');
         }
@@ -87,9 +91,12 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
     }
   };
 
+  const inputClass =
+    'w-full min-w-0 bg-surface border border-line rounded-control px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand';
+
   return createPortal(
     <div
-      className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[2500] flex items-center justify-center p-2 sm:p-4 pointer-events-auto"
+      className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-[2500] flex items-center justify-center p-2 sm:p-4 pointer-events-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -100,13 +107,13 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
         aria-modal="true"
         aria-labelledby="sos-modal-title"
         tabIndex={-1}
-        className="bg-slate-900 opacity-100 border border-slate-700 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] pointer-events-auto outline-none"
+        className="bg-surface border border-line rounded-panel w-full max-w-[334px] sm:max-w-md shadow-surface overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] pointer-events-auto outline-none box-border"
       >
-        {/* Modal Header */}
-        <div className="bg-red-600 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0">
+        {/* Header — reserved emergency red accent */}
+        <div className="bg-emergency text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <AlertOctagon className="w-5 h-5 shrink-0" />
-            <h3 id="sos-modal-title" className="font-bold text-sm sm:text-base truncate">
+            <h3 id="sos-modal-title" className="font-bold text-base truncate">
               Emergency SOS Rescue Request
             </h3>
           </div>
@@ -114,28 +121,28 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
             type="button"
             onClick={onClose}
             aria-label="Close SOS modal"
-            className="p-1.5 rounded-lg hover:bg-red-700 text-white transition shrink-0"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-control hover:bg-emergency-hover text-white transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Scrollable Modal Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 min-h-0 space-y-3.5 text-xs text-slate-200 bg-slate-900">
+        {/* Scrollable Body */}
+        <div className="p-3.5 sm:p-5 overflow-y-auto overflow-x-hidden overscroll-contain flex-1 min-h-0 min-w-0 space-y-3.5 text-sm text-ink bg-surface">
           {submittedResult ? (
             <div className="text-center py-4 space-y-3">
-              <div className="w-14 h-14 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto border border-emerald-500/30">
-                <LifeBuoy className="w-8 h-8" />
+              <div className="w-12 h-12 bg-[#ECFDF5] text-[#047857] rounded-panel flex items-center justify-center mx-auto border border-[#6EE7B7]">
+                <LifeBuoy className="w-6 h-6" />
               </div>
-              <h4 className="font-bold text-base text-white">Distress Call Registered</h4>
-              <p className="text-slate-300 text-xs">
-                Logged into the demo authority rescue queue (no real emergency dispatch).
+              <h4 className="font-bold text-lg text-ink">SOS request recorded (demo)</h4>
+              <p className="text-ink-muted text-sm">
+                Added to the demo authority rescue queue. Real emergency services were not contacted.
               </p>
-              <div className="bg-slate-800 p-3.5 rounded-xl border border-slate-700 text-left space-y-1.5 font-mono text-[11px]">
-                <div>Request ID: <span className="text-white font-bold">#{submittedResult.id}</span></div>
-                <div>Calculated Urgency: <span className="text-red-400 font-bold">{submittedResult.urgency_score}/100</span></div>
-                <div>Status: <span className="text-amber-400 font-bold">{submittedResult.status}</span></div>
-                <div>Water Level: <span className="text-cyan-400">{submittedResult.water_depth_level}</span></div>
+              <div className="bg-canvas p-3.5 rounded-panel border border-line text-left space-y-1.5 font-mono text-xs text-ink">
+                <div>Request ID: <span className="font-bold">#{submittedResult.id}</span></div>
+                <div>Urgency score (demo): <span className="text-emergency font-bold">{submittedResult.urgency_score}/100</span></div>
+                <div>Status: <span className="font-semibold">{submittedResult.status}</span></div>
+                <div>Water depth: <span>{submittedResult.water_depth_level}</span></div>
               </div>
               <button
                 type="button"
@@ -143,19 +150,19 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                   setSubmittedResult(null);
                   onClose();
                 }}
-                className="mt-3 w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg font-medium transition"
+                className="mt-2 w-full min-h-[44px] py-2.5 bg-subtle hover:bg-line/60 text-ink rounded-control font-semibold border border-line transition-colors"
               >
-                Close Window
+                Close window
               </button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3.5">
               {/* Mandatory Demo & 112 Notice */}
-              <div className="p-2.5 rounded-xl bg-amber-950/90 border border-amber-500/60 text-amber-100 text-[11px] leading-snug flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-[#78350F] text-xs sm:text-sm leading-snug flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
                 <span>
                   Demo prototype. This does not contact real emergency services. In a real emergency, call{' '}
-                  <a href="tel:112" className="underline font-bold text-amber-200">
+                  <a href="tel:112" className="underline font-bold text-[#78350F]">
                     112
                   </a>
                   .
@@ -163,44 +170,46 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
               </div>
 
               {submitError && (
-                <div className="p-2.5 rounded-xl bg-red-950 border border-red-500 text-red-200 text-xs">
+                <div className="p-3 rounded-panel bg-emergency-soft border border-emergency-border text-emergency-ink text-sm">
                   {submitError}
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="sos-citizen-name" className="font-semibold text-slate-200 block mb-1">
-                    Full Name
+                  <label htmlFor="sos-citizen-name" className="font-semibold text-ink text-xs block mb-1">
+                    Full name
                   </label>
                   <input
                     ref={nameInputRef}
                     id="sos-citizen-name"
                     name="citizen_name"
                     type="text"
+                    autoComplete="name"
                     required
                     minLength={2}
                     placeholder="e.g. Ramen Boro"
                     value={citizenName}
                     onChange={(e) => setCitizenName(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    className={inputClass}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="sos-phone" className="font-semibold text-slate-200 block mb-1">
-                    Phone Number
+                  <label htmlFor="sos-phone" className="font-semibold text-ink text-xs block mb-1">
+                    Phone number
                   </label>
                   <input
                     id="sos-phone"
                     name="phone"
                     type="tel"
+                    autoComplete="tel"
                     required
                     minLength={8}
                     placeholder="+91-98640-XXXXX"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    className={inputClass}
                   />
                 </div>
               </div>
@@ -208,15 +217,15 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
               {/* GPS Coordinates */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label htmlFor="sos-lat" className="font-semibold text-slate-200">
-                    GPS Coordinates (Lat / Lon)
+                  <label htmlFor="sos-lat" className="font-semibold text-ink text-xs">
+                    GPS coordinates (lat / lon)
                   </label>
                   <button
                     type="button"
                     onClick={handleUseCurrentGPS}
-                    className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium flex items-center gap-1 shrink-0"
+                    className="text-xs text-brand hover:text-brand-hover font-medium flex items-center gap-1 shrink-0"
                   >
-                    <MapPin className="w-3 h-3" />
+                    <MapPin className="w-3.5 h-3.5" />
                     <span>Auto-detect GPS</span>
                   </button>
                 </div>
@@ -231,7 +240,7 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                     onChange={(e) => setLat(e.target.value)}
                     placeholder="Latitude"
                     aria-label="Latitude"
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                    className={`${inputClass} font-mono tabular-nums`}
                   />
                   <input
                     id="sos-lon"
@@ -243,7 +252,7 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                     onChange={(e) => setLon(e.target.value)}
                     placeholder="Longitude"
                     aria-label="Longitude"
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                    className={`${inputClass} font-mono tabular-nums`}
                   />
                 </div>
               </div>
@@ -251,27 +260,27 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
               {/* Water Depth & Group Size */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="sos-water-depth" className="font-semibold text-slate-200 block mb-1">
-                    Water Depth Level
+                  <label htmlFor="sos-water-depth" className="font-semibold text-ink text-xs block mb-1">
+                    Water depth level
                   </label>
                   <select
                     id="sos-water-depth"
                     name="water_depth_level"
                     value={waterDepth}
                     onChange={(e) => setWaterDepth(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white focus:outline-none focus:ring-2 focus:ring-red-500"
+                    className={inputClass}
                   >
-                    <option value="Ankle">Ankle Depth (~0.2m)</option>
-                    <option value="Knee">Knee Depth (~0.5m)</option>
-                    <option value="Waist">Waist Depth (~1.0m)</option>
-                    <option value="Chest">Chest Depth (~1.4m)</option>
-                    <option value="Submerged">Submerged / On Roof</option>
+                    <option value="Ankle">Ankle depth (~0.2 m)</option>
+                    <option value="Knee">Knee depth (~0.5 m)</option>
+                    <option value="Waist">Waist depth (~1.0 m)</option>
+                    <option value="Chest">Chest depth (~1.4 m)</option>
+                    <option value="Submerged">Submerged / on roof</option>
                   </select>
                 </div>
 
                 <div>
-                  <label htmlFor="sos-people-count" className="font-semibold text-slate-200 block mb-1">
-                    People Trapped
+                  <label htmlFor="sos-people-count" className="font-semibold text-ink text-xs block mb-1">
+                    People trapped
                   </label>
                   <input
                     id="sos-people-count"
@@ -282,15 +291,15 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                     required
                     value={peopleCount}
                     onChange={(e) => setPeopleCount(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                    className={`${inputClass} font-mono tabular-nums`}
                   />
                 </div>
               </div>
 
               {/* Vulnerabilities */}
-              <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 space-y-2">
-                <span className="font-semibold text-slate-200 block">Vulnerable Individuals Trapped:</span>
-                <div className="grid grid-cols-1 gap-1.5 text-slate-200">
+              <div className="bg-canvas p-3 rounded-panel border border-line space-y-2">
+                <span className="font-semibold text-ink text-xs block">Vulnerable individuals present</span>
+                <div className="grid grid-cols-1 gap-2 text-sm text-ink">
                   <label htmlFor="sos-medical" className="flex items-center gap-2 cursor-pointer">
                     <input
                       id="sos-medical"
@@ -298,9 +307,9 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                       type="checkbox"
                       checked={hasMedical}
                       onChange={(e) => setHasMedical(e.target.checked)}
-                      className="rounded accent-red-600 w-4 h-4 shrink-0"
+                      className="rounded accent-emergency w-4 h-4 shrink-0"
                     />
-                    <span className="text-red-400 font-semibold">Critical Medical Emergency (Injury, Oxygen, Insulin)</span>
+                    <span className="text-emergency-ink font-medium">Critical medical need (injury, oxygen, insulin)</span>
                   </label>
 
                   <label htmlFor="sos-infants" className="flex items-center gap-2 cursor-pointer">
@@ -310,9 +319,9 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                       type="checkbox"
                       checked={hasInfants}
                       onChange={(e) => setHasInfants(e.target.checked)}
-                      className="rounded accent-red-600 w-4 h-4 shrink-0"
+                      className="rounded accent-emergency w-4 h-4 shrink-0"
                     />
-                    <span>Infants / Small Children Present</span>
+                    <span>Infants or young children</span>
                   </label>
 
                   <label htmlFor="sos-elderly" className="flex items-center gap-2 cursor-pointer">
@@ -322,17 +331,17 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                       type="checkbox"
                       checked={hasElderly}
                       onChange={(e) => setHasElderly(e.target.checked)}
-                      className="rounded accent-red-600 w-4 h-4 shrink-0"
+                      className="rounded accent-emergency w-4 h-4 shrink-0"
                     />
-                    <span>Elderly Persons with Limited Mobility</span>
+                    <span>Elderly persons with limited mobility</span>
                   </label>
                 </div>
               </div>
 
               {/* Distress Notes */}
               <div>
-                <label htmlFor="sos-notes" className="font-semibold text-slate-200 block mb-1">
-                  Additional Notes / Landmarks
+                <label htmlFor="sos-notes" className="font-semibold text-ink text-xs block mb-1">
+                  Landmarks or notes
                 </label>
                 <textarea
                   id="sos-notes"
@@ -340,15 +349,15 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                   rows="2"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Near Kaliram Baruah School, trapped on 1st floor terrace"
-                  className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-500"
-                ></textarea>
+                  placeholder="e.g. Near Kaliram Baruah School, 1st floor terrace"
+                  className={inputClass}
+                />
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[44px] py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded-lg shadow-lg shadow-red-600/30 transition disabled:opacity-50 flex items-center justify-center gap-2 text-sm"
+                className="w-full min-h-[44px] py-2.5 bg-emergency hover:bg-emergency-hover text-white font-semibold rounded-control transition-colors disabled:opacity-50 flex items-center justify-center gap-2 text-sm"
               >
                 {loading ? (
                   <span>Submitting SOS request...</span>

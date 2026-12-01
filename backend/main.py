@@ -49,7 +49,7 @@ from backend.schemas import (
 from backend import model_service
 from backend.routing.router import find_safe_route
 from backend.routing.graph_service import graph_service
-from backend.shelters.recommender import recommend_shelters
+from backend.shelters.recommender import recommend_shelters, MAX_DISTANCE_KM
 from backend.sos.triage import calculate_urgency_score, get_triage_queue, update_rescue_status
 from backend.simulation.simulator import run_flood_simulation, SIMULATION_PRESETS
 from backend.db.session import get_db, init_db
@@ -580,7 +580,7 @@ def recommend_safe_shelters(
     lon: float = Query(..., ge=88.0, le=97.0, description="Citizen GPS longitude"),
     district: str = Query("Kamrup Metropolitan", description="District context"),
     limit: int = Query(3, ge=1, le=10, description="Number of recommendations"),
-    max_distance_km: float = Query(30.0, ge=1.0, le=100.0, description="Search radius in km"),
+    max_distance_km: float = Query(MAX_DISTANCE_KM, ge=1.0, le=100.0, description="Search radius in km"),
     include_route: bool = Query(True, description="Whether to include safe evacuation path to top shelter"),
     rain_7d: Optional[float] = Query(None, description="Optional 7-day rainfall scenario"),
     rain_15d: Optional[float] = Query(None, description="Optional 15-day rainfall scenario"),

@@ -388,7 +388,7 @@ export default function App() {
     } catch (err) {
       setRouteData(null);
       setRouteError(
-        err?.message || 'Could not find a mapped road path right now. Please try another shelter.'
+        err?.message || 'Could not find a mapped road route to this shelter. Try the 2nd shelter or check nearby roads.'
       );
     } finally {
       setRoutingLoading(false);
@@ -607,7 +607,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden font-sans bg-slate-50 text-slate-900">
+    <div className="flex flex-col h-screen w-full max-w-full overflow-hidden font-sans bg-canvas text-ink">
       {/* Top Navbar */}
       <Navbar
         activeTab={activeTab}
@@ -616,46 +616,50 @@ export default function App() {
         onOpenHowToUse={() => setIsWelcomeOpen(true)}
       />
 
-      {/* Authority View Summary Row: Full labels, no abbreviations */}
+      {/* Authority View KPI Bar: Visual hierarchy with primary focal metric + secondary operational context */}
       {activeTab === 'authority' && (
-        <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between flex-wrap gap-3 text-xs z-20 shrink-0 shadow-sm">
-          <div className="flex items-center gap-6 sm:gap-8 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0"></span>
-              <span className="text-slate-500 font-medium">Pending rescue:</span>
-              <span className="font-bold text-slate-900 text-sm font-mono">
-                {triageData?.summary?.pending_requests ?? 6}
+        <div className="bg-surface border-b border-line px-2 sm:px-5 py-2 z-20 shrink-0 w-full max-w-full overflow-hidden">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-4 gap-1.5 sm:gap-3 w-full min-w-0">
+            {/* Primary focal KPI */}
+            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-emergency-soft border border-emergency-border min-w-0">
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-emergency-ink block leading-tight truncate">Pending rescue</span>
+                <span className="text-xs text-ink-muted hidden sm:block truncate">Awaiting dispatch</span>
+              </div>
+              <span className="text-lg sm:text-xl font-bold text-emergency font-mono tabular-nums shrink-0">
+                {triageData?.summary?.pending_requests ?? 0}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
-              <span className="text-slate-500 font-medium">People at risk:</span>
-              <span className="font-bold text-slate-900 text-sm font-mono">
-                {triageData?.summary?.total_people_at_risk ?? 31}
+
+            {/* Secondary KPIs */}
+            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
+              <span className="text-xs font-medium text-ink-muted truncate">People at risk</span>
+              <span className="text-sm sm:text-base font-bold text-ink font-mono tabular-nums shrink-0">
+                {triageData?.summary?.total_people_at_risk ?? 0}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-cyan-600 shrink-0"></span>
-              <span className="text-slate-500 font-medium">Medical emergencies:</span>
-              <span className="font-bold text-slate-900 text-sm font-mono">
-                {triageData?.summary?.medical_emergencies_pending ?? 1}
+
+            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
+              <span className="text-xs font-medium text-ink-muted truncate">Medical alerts</span>
+              <span className="text-sm sm:text-base font-bold text-[#B45309] font-mono tabular-nums shrink-0">
+                {triageData?.summary?.medical_emergencies_pending ?? 0}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0"></span>
-              <span className="text-slate-500 font-medium">Teams available (demo):</span>
-              <span className="font-bold text-slate-900 text-sm font-mono">
-                {teams.filter((t) => t.status === 'Available').length} of {teams.length} available
+
+            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
+              <span className="text-xs font-medium text-ink-muted truncate">Teams ready (demo)</span>
+              <span className="text-sm font-semibold text-[#047857] font-mono tabular-nums shrink-0">
+                {teams.filter((t) => t.status === 'Available').length}/{teams.length}
               </span>
             </div>
           </div>
         </div>
       )}
 
-      {/* Main Workspace Layout: 400px panel for Authority view */}
-      <div className="flex flex-col-reverse sm:flex-row flex-1 relative overflow-hidden">
+      {/* Main Workspace Layout */}
+      <div className="flex flex-col-reverse sm:flex-row flex-1 min-w-0 relative overflow-hidden">
         {/* Left / Bottom Control Panel */}
-        <div className={`w-full ${activeTab === 'authority' ? 'sm:w-[400px]' : 'sm:w-[420px] lg:w-[460px]'} h-[58vh] sm:h-full shrink-0 z-20 shadow-lg`}>
+        <div className={`w-full min-w-0 ${activeTab === 'authority' ? 'sm:w-[400px]' : 'sm:w-[420px] lg:w-[460px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
           {activeTab === 'citizen' ? (
             <CitizenPanel
               step={citizenStep}
@@ -703,7 +707,7 @@ export default function App() {
         </div>
 
         {/* Right / Top Map Canvas */}
-        <div className="flex-1 h-[42vh] sm:h-full relative isolate z-0">
+        <div className="flex-1 min-w-0 h-[42vh] sm:h-full relative isolate z-0 overflow-hidden">
           <MapViewer
             viewMode={activeTab}
             isSOSOpen={isSOSModalOpen}

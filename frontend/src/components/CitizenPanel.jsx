@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
+import { getRiskToken, getVerificationToken, PROVENANCE_BADGE } from '../tokens/statusTokens';
 
 const QUICK_PLACES = [
   { name: 'Paltan Bazaar', lat: 26.1812, lon: 91.7510 },
@@ -22,41 +23,17 @@ const QUICK_PLACES = [
   { name: 'Dispur', lat: 26.1420, lon: 91.7898 }
 ];
 
-function getRiskDetails(riskScore) {
-  if (riskScore >= 75) {
-    return {
-      badge: 'SEVERE RISK',
-      sentence: 'Severe risk under current assumptions. Follow official alerts.',
-      cardClass: 'bg-red-50 border-red-300 text-red-950',
-      badgeClass: 'bg-red-600 text-white',
-      Icon: AlertOctagon
-    };
-  }
-  if (riskScore >= 50) {
-    return {
-      badge: 'HIGH RISK',
-      sentence: 'High risk under current assumptions. Follow official alerts.',
-      cardClass: 'bg-orange-50 border-orange-300 text-orange-950',
-      badgeClass: 'bg-orange-600 text-white',
-      Icon: AlertTriangle
-    };
-  }
-  if (riskScore >= 25) {
-    return {
-      badge: 'MODERATE RISK',
-      sentence: 'Moderate risk under current assumptions. Follow official alerts.',
-      cardClass: 'bg-amber-50 border-amber-300 text-amber-950',
-      badgeClass: 'bg-amber-500 text-slate-950',
-      Icon: AlertTriangle
-    };
-  }
-  return {
-    badge: 'LOW RISK',
-    sentence: 'Low risk under current assumptions. Follow official alerts.',
-    cardClass: 'bg-emerald-50 border-emerald-300 text-emerald-950',
-    badgeClass: 'bg-emerald-600 text-white',
-    Icon: ShieldCheck
-  };
+function getRiskIcon(riskScore) {
+  if (riskScore >= 75) return AlertOctagon;
+  if (riskScore >= 25) return AlertTriangle;
+  return ShieldCheck;
+}
+
+function getRiskSentence(riskScore) {
+  if (riskScore >= 75) return 'Severe flood susceptibility under current conditions. Follow official alerts.';
+  if (riskScore >= 50) return 'High flood susceptibility under current conditions. Follow official alerts.';
+  if (riskScore >= 25) return 'Moderate flood susceptibility under current conditions. Follow official alerts.';
+  return 'Lower modelled flood susceptibility under current conditions. Follow official alerts.';
 }
 
 export default function CitizenPanel({
@@ -88,8 +65,13 @@ export default function CitizenPanel({
 
   const recommendedList = (shelterRecommendations?.recommended_shelters || []).slice(0, 2);
   const topShelter = recommendedList[shelterIndex] || recommendedList[0] || null;
-  const riskInfo = getRiskDetails(userAreaRisk?.risk_score ?? 0);
-  const RiskIcon = riskInfo.Icon;
+  const nearestRecommendedId = recommendedList.reduce((best, s) => {
+    if (!best || Number(s.distance_km) < Number(best.distance_km)) return s;
+    return best;
+  }, null)?.id ?? null;
+  const riskScore = userAreaRisk?.risk_score ?? 0;
+  const riskTok = getRiskToken(riskScore);
+  const RiskIcon = getRiskIcon(riskScore);
 
   const activeRouteSummary =
     routeMode === 'shortest'
@@ -97,17 +79,20 @@ export default function CitizenPanel({
       : routeData?.routes?.safe || (topShelter?.route_to_shelter?.geojson ? topShelter.route_to_shelter : null);
   const routeSteps = activeRouteSummary?.steps || [];
 
+  const shelterVerStatus = topShelter?.data_status || topShelter?.verification_status;
+  const verifyTok = getVerificationToken(shelterVerStatus);
+
   return (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200 text-slate-900 overflow-y-auto text-base">
-      {/* Progress Bar */}
-      <div className="px-5 pt-4 pb-3 border-b border-slate-200 bg-slate-50/90 sticky top-0 z-10 backdrop-blur">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-base font-semibold text-blue-700">
+    <div className="flex flex-col h-full w-full max-w-full bg-surface border-r border-line text-ink overflow-y-auto overflow-x-hidden text-base">
+      {/* Step Progress Header */}
+      <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-line bg-canvas sticky top-0 z-10">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-sm font-semibold text-brand">
             Step {step} of 3
           </span>
           {activeScenario?.isSimulated && (
-            <span className="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 uppercase">
-              SIMULATED
+            <span className={`px-2 py-0.5 rounded-control text-xs font-semibold ${PROVENANCE_BADGE.simulated}`}>
+              Simulated
             </span>
           )}
         </div>
@@ -115,8 +100,8 @@ export default function CitizenPanel({
           {[1, 2, 3].map((s) => (
             <div
               key={s}
-              className={`h-2 rounded-full transition-all ${
-                s <= step ? 'bg-blue-600' : 'bg-slate-200'
+              className={`h-1.5 rounded-control transition-colors ${
+                s <= step ? 'bg-brand' : 'bg-line'
               }`}
             />
           ))}
@@ -124,23 +109,24 @@ export default function CitizenPanel({
       </div>
 
       {/* Main Step Content */}
-      <div className="p-5 flex-1 flex flex-col justify-between gap-6">
+      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-6">
         {/* ================= STEP 1: WHERE ARE YOU? ================= */}
         {step === 1 && (
           <div className="space-y-5">
             <div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">
+              <h2 className="text-xl font-bold text-ink mb-1.5">
                 Where are you?
               </h2>
-              <p className="text-base text-slate-600 leading-relaxed">
-                Share your location so we can check if your area is safe from flooding.
+              <p className="text-base text-ink-muted leading-relaxed">
+                See your area&apos;s flood risk score and the nearest shelters.
               </p>
             </div>
 
             <button
+              type="button"
               onClick={onUseCurrentLocation}
               disabled={locationLoading}
-              className="w-full min-h-[52px] px-5 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-base font-semibold rounded-xl flex items-center justify-center gap-3 shadow-md hover:shadow-lg transition active:scale-[0.99]"
+              className="w-full min-h-[48px] px-4 py-3 bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-base font-semibold rounded-control flex items-center justify-center gap-2.5 transition-colors"
             >
               {locationLoading ? (
                 <>
@@ -155,228 +141,252 @@ export default function CitizenPanel({
               )}
             </button>
 
-            <div className="text-center">
-              <span className="text-sm text-slate-500">
-                Prefer choosing manually?{' '}
-                <span className="text-blue-600 hover:text-blue-700 font-medium underline cursor-pointer">
-                  Tap anywhere on the map
-                </span>
-              </span>
-            </div>
-
             {locationError && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm leading-relaxed space-y-1">
-                <p className="font-semibold text-amber-950">Location access not available</p>
+              <div className="p-3.5 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-[#78350F] text-sm leading-relaxed space-y-1">
+                <p className="font-semibold">Location could not be detected</p>
                 <p>{locationError}</p>
               </div>
             )}
 
-            <div className="pt-1">
-              <p className="text-base text-slate-600 mb-3">
-                Or pick a place in Guwahati:
+            <div>
+              <p className="text-sm font-medium text-ink-muted mb-2.5">
+                Or choose a Guwahati landmark:
               </p>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-wrap gap-2">
                 {QUICK_PLACES.map((place) => (
                   <button
                     key={place.name}
+                    type="button"
                     onClick={() => onSelectPlace(place.lat, place.lon, place.name)}
-                    className="min-h-[48px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-base font-medium rounded-xl border border-slate-300 transition"
+                    className="min-h-[44px] px-3.5 py-2 bg-canvas hover:bg-subtle text-ink text-sm font-medium rounded-control border border-line transition-colors"
                   >
                     {place.name}
                   </button>
                 ))}
               </div>
             </div>
+
+            {/* Plain-language orientation for steps 2 & 3 */}
+            <div className="p-4 rounded-panel bg-canvas border border-line space-y-3">
+              <h3 className="text-sm font-semibold text-ink">What happens next</h3>
+              <ol className="space-y-2.5 text-sm text-ink-muted leading-snug">
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-control bg-brand-soft text-brand border border-brand-border text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <span>
+                    <strong className="font-semibold text-ink">Check your risk score:</strong> See the 0–100 flood susceptibility score for your 1 km zone and its rainfall basis.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-control bg-brand-soft text-brand border border-brand-border text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <span>
+                    <strong className="font-semibold text-ink">Compare shelters and routes:</strong> View nearby relief shelters, verification status, and mapped road directions.
+                  </span>
+                </li>
+              </ol>
+            </div>
           </div>
         )}
 
-        {/* ================= STEP 2: YOUR SAFETY ================= */}
+        {/* ================= STEP 2: AREA FLOOD RISK SCORE ================= */}
         {step === 2 && (
           <div className="space-y-5">
             <div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-1">
-                Your safety
+              <h2 className="text-xl font-bold text-ink mb-1">
+                Area flood risk score
               </h2>
               {userLocation?.label && (
-                <p className="text-base text-slate-600 flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+                <p className="text-sm text-ink-muted flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-brand shrink-0" />
                   <span>Location: {userLocation.label}</span>
                 </p>
               )}
             </div>
 
-            {/* Result Card: Risk level ONCE (badge + one short sentence) + small basis line */}
-            <div className={`p-5 rounded-2xl border-2 space-y-3 ${riskInfo.cardClass}`}>
-              <div className="flex items-center gap-2">
-                <RiskIcon className="w-6 h-6 shrink-0" />
-                <span className={`px-3 py-1 rounded-full text-sm font-bold tracking-wide uppercase ${riskInfo.badgeClass}`}>
-                  {riskInfo.badge}
-                </span>
+            {/* Result Card */}
+            <div className={`p-4 sm:p-5 rounded-panel border space-y-3 ${riskTok.cardClass}`}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <RiskIcon className="w-5 h-5 shrink-0" />
+                  <span className={`px-2.5 py-1 rounded-control text-xs font-semibold ${riskTok.badgeClass}`}>
+                    {riskTok.label}
+                  </span>
+                </div>
+                {userAreaRisk?.risk_score !== undefined && (
+                  <span className="font-mono tabular-nums text-base font-bold">
+                    {Math.round(userAreaRisk.risk_score)} / 100
+                  </span>
+                )}
               </div>
 
-              <p className="text-lg font-semibold leading-snug">
-                {riskInfo.sentence}
+              <p className="text-base font-semibold leading-snug">
+                {getRiskSentence(riskScore)}
               </p>
 
-              <p className="text-sm opacity-80">
+              <p className="text-xs leading-snug opacity-90">
+                Risk score shows relative susceptibility, not flood probability or water depth.{' '}
                 {activeScenario?.isSimulated
-                  ? `Based on: ${activeScenario.name} (demo)`
-                  : 'Based on: assumed moderate rainfall (demo)'}
+                  ? `Based on simulated scenario: ${activeScenario.name}.`
+                  : 'Based on assumed moderate rainfall (demo data).'}
               </p>
             </div>
 
-            {/* One Primary Button */}
             <button
+              type="button"
               onClick={onFindShelters}
               disabled={shelterLoading}
-              className="w-full min-h-[52px] px-5 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-base font-semibold rounded-xl flex items-center justify-center gap-2.5 shadow-sm transition"
+              className="w-full min-h-[48px] px-4 py-3 bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-base font-semibold rounded-control flex items-center justify-center gap-2 transition-colors"
             >
               {shelterLoading ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Finding nearest safe shelter...</span>
+                  <span>Finding nearest shelters...</span>
                 </>
               ) : (
                 <>
-                  <span>Find nearest safe shelter</span>
+                  <span>Find nearest shelters</span>
                   <ArrowRight className="w-5 h-5" />
                 </>
               )}
             </button>
 
             {shelterError && (
-              <div className="p-4 rounded-xl bg-red-50 border border-red-300 text-red-900 text-base">
+              <div className="p-3.5 rounded-panel bg-emergency-soft border border-emergency-border text-emergency-ink text-sm">
                 {shelterError}
               </div>
             )}
 
-            {/* Small text link for Change my location */}
             <div className="text-center">
               <button
+                type="button"
                 onClick={() => onSetStep(1)}
-                className="text-base text-slate-600 hover:text-slate-900 underline underline-offset-4 py-1 transition"
+                className="text-sm font-medium text-ink-muted hover:text-ink underline underline-offset-4 py-1.5 transition-colors"
               >
-                Change my location
+                Change location
               </button>
             </div>
           </div>
         )}
 
-        {/* ================= STEP 3: NEAREST RELIEF SHELTER ================= */}
+        {/* ================= STEP 3: NEARBY RELIEF SHELTERS ================= */}
         {step === 3 && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-1">
-                Recommended relief shelter
+              <h2 className="text-xl font-bold text-ink mb-1">
+                Nearby relief shelters
               </h2>
-              <p className="text-sm sm:text-base text-slate-600">
-                Showing {recommendedList.length === 1 ? 'the nearest' : '2 nearest'} mapped shelters.
+              <p className="text-sm text-ink-muted">
+                Showing {recommendedList.length === 1 ? '1 shelter' : `${recommendedList.length} shelters`} near your location.
               </p>
             </div>
 
             {shelterLoading ? (
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-3 text-sm sm:text-base text-slate-700">
-                <Loader2 className="w-6 h-6 animate-spin text-blue-600 shrink-0" />
-                <span>Looking for nearby shelters...</span>
+              <div className="p-4 rounded-panel bg-canvas border border-line flex items-center gap-3 text-sm text-ink">
+                <Loader2 className="w-5 h-5 animate-spin text-brand shrink-0" />
+                <span>Looking up nearby shelters and road routes...</span>
               </div>
             ) : topShelter ? (
               <div className="space-y-3.5">
-                {/* Summary Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="p-4 rounded-panel bg-canvas border border-line space-y-3">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-blue-100 border border-blue-200 flex items-center justify-center shrink-0">
-                      <Home className="w-5 h-5 text-blue-700" />
+                    <div className="w-9 h-9 rounded-control bg-brand-soft border border-brand-border flex items-center justify-center shrink-0">
+                      <Home className="w-4 h-4 text-brand" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        {shelterIndex === 0 && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold uppercase">
+                        {topShelter.id === nearestRecommendedId ? (
+                          <span className="px-2 py-0.5 rounded-control bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7] text-xs font-semibold">
                             Nearest
                           </span>
-                        )}
-                        {(topShelter.data_status || topShelter.verification_status) && (
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-bold uppercase inline-flex items-center gap-1 ${
-                              (topShelter.data_status || topShelter.verification_status) === 'verified'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                : (topShelter.data_status || topShelter.verification_status) === 'stale'
-                                ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                : 'bg-slate-100 text-slate-700 border-slate-300'
-                            }`}
-                          >
-                            {(topShelter.data_status || topShelter.verification_status) === 'verified' ? (
-                              <ShieldCheck className="w-3 h-3" />
-                            ) : (topShelter.data_status || topShelter.verification_status) === 'stale' ? (
-                              <Clock className="w-3 h-3" />
+                        ) : shelterIndex === 0 ? (
+                          <span className="px-2 py-0.5 rounded-control bg-brand-soft text-brand border border-brand-border text-xs font-semibold">
+                            Recommended
+                          </span>
+                        ) : null}
+                        {shelterVerStatus && (
+                          <span className={`px-2 py-0.5 rounded-control text-xs font-semibold inline-flex items-center gap-1 ${verifyTok.badgeClass}`}>
+                            {verifyTok.key === 'verified' ? (
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                            ) : verifyTok.key === 'stale' ? (
+                              <Clock className="w-3.5 h-3.5" />
                             ) : (
-                              <ShieldAlert className="w-3 h-3" />
+                              <ShieldAlert className="w-3.5 h-3.5" />
                             )}
-                            <span>{topShelter.data_status || topShelter.verification_status}</span>
+                            <span>{verifyTok.label}</span>
                           </span>
                         )}
                       </div>
-                      <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug mt-1 break-words">
+                      <h3 className="text-base font-bold text-ink leading-snug mt-1.5 break-words">
                         {topShelter.name}
                       </h3>
-                      <p className="text-sm text-slate-700 font-medium mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span className="text-emerald-700 font-semibold">
-                          {topShelter.available_capacity} beds available · {topShelter.status}
+                      <div className="text-sm text-ink-muted mt-1 flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[#047857] font-semibold">
+                          {topShelter.available_capacity} beds listed · {topShelter.status}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-semibold">
-                          capacity is demo data
+                        <span className={`px-1.5 py-0.5 rounded-control text-xs font-medium ${PROVENANCE_BADGE.demo}`}>
+                          Capacity is demo data
                         </span>
-                      </p>
+                      </div>
+                      {topShelter.safety_warning && (
+                        <div className="mt-2 p-2 rounded-control bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-xs flex items-start gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{topShelter.safety_warning}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Distance & Estimated Time */}
-                  <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-slate-200">
+                  <div className="grid grid-cols-2 gap-3 pt-3 border-t border-line">
                     <div>
-                      <div className="text-xs text-slate-500">Road distance</div>
-                      <div className="text-base sm:text-lg font-bold text-slate-900">
+                      <div className="text-xs text-ink-muted">Road distance</div>
+                      <div className="text-base font-bold text-ink font-mono tabular-nums">
                         {activeRouteSummary?.total_distance_km ??
                           activeRouteSummary?.distance_km ??
                           topShelter.distance_km}{' '}
                         km
                       </div>
                       {activeRouteSummary?.total_distance_m && (
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-ink-muted">
                           ({Math.round(activeRouteSummary.total_distance_m)} m mapped roads)
                         </div>
                       )}
                     </div>
                     <div>
-                      <div className="text-xs text-slate-500 flex items-center gap-1 flex-wrap">
-                        <span>Estimated time</span>
-                        <span className="px-1.5 py-0.2 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold uppercase">
+                      <div className="text-xs text-ink-muted flex items-center gap-1.5 flex-wrap">
+                        <span>Travel time</span>
+                        <span className="px-1.5 py-0.5 rounded-control bg-brand-soft text-brand border border-brand-border text-xs font-medium">
                           Estimate
                         </span>
                       </div>
-                      <div className="text-base sm:text-lg font-bold text-slate-900">
+                      <div className="text-base font-bold text-ink font-mono tabular-nums">
                         ~{Math.round(
                           activeRouteSummary?.estimated_time_min ??
                             (topShelter.distance_km / 15) * 60
                         )}{' '}
                         mins
                       </div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-xs text-ink-muted">
                         Assumed {activeRouteSummary?.assumed_speed_kmh ?? 15} km/h
                       </div>
                     </div>
                   </div>
 
                   {/* Safe route vs Shortest route Toggle */}
-                  <div className="pt-2.5 border-t border-slate-200 space-y-2">
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/80 rounded-xl">
+                  <div className="pt-3 border-t border-line space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-subtle rounded-panel">
                       <button
                         type="button"
                         onClick={() => onShowSafestRoute(topShelter)}
                         disabled={routingLoading}
                         title="Safe route (lower modelled risk along mapped roads)"
-                        className={`min-h-[44px] px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex flex-col items-center justify-center leading-tight ${
+                        className={`min-h-[44px] px-2.5 py-1.5 rounded-control text-xs sm:text-sm font-semibold transition-colors flex flex-col items-center justify-center leading-tight ${
                           routeMode === 'safe'
-                            ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'bg-transparent text-slate-700 hover:bg-white/70'
+                            ? 'bg-safe text-white'
+                            : 'bg-transparent text-ink hover:bg-surface'
                         }`}
                       >
                         <span className="flex items-center gap-1">
@@ -387,12 +397,8 @@ export default function CitizenPanel({
                           )}
                           <span>Safe route</span>
                         </span>
-                        <span
-                          className={`text-[10px] font-normal ${
-                            routeMode === 'safe' ? 'text-emerald-50' : 'text-slate-500'
-                          }`}
-                        >
-                          lower modelled risk
+                        <span className={`text-xs font-normal ${routeMode === 'safe' ? 'text-white/90' : 'text-ink-muted'}`}>
+                          Lower modelled risk
                         </span>
                       </button>
 
@@ -401,10 +407,10 @@ export default function CitizenPanel({
                         onClick={() => onShowShortestRoute(topShelter)}
                         disabled={routingLoading}
                         title="Shortest road distance along mapped roads"
-                        className={`min-h-[44px] px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex flex-col items-center justify-center leading-tight ${
+                        className={`min-h-[44px] px-2.5 py-1.5 rounded-control text-xs sm:text-sm font-semibold transition-colors flex flex-col items-center justify-center leading-tight ${
                           routeMode === 'shortest'
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : 'bg-transparent text-slate-700 hover:bg-white/70'
+                            ? 'bg-brand text-white'
+                            : 'bg-transparent text-ink hover:bg-surface'
                         }`}
                       >
                         <span className="flex items-center gap-1">
@@ -413,55 +419,51 @@ export default function CitizenPanel({
                           )}
                           <span>Shortest route</span>
                         </span>
-                        <span
-                          className={`text-[10px] font-normal ${
-                            routeMode === 'shortest' ? 'text-blue-50' : 'text-slate-500'
-                          }`}
-                        >
-                          distance only
+                        <span className={`text-xs font-normal ${routeMode === 'shortest' ? 'text-white/90' : 'text-ink-muted'}`}>
+                          Distance only
                         </span>
                       </button>
                     </div>
 
                     {routeMode === 'shortest' && (
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs leading-snug">
-                        Showing shortest road distance path. This path ignores modelled flood-risk zones.
+                      <div className="p-2.5 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-[#78350F] text-xs leading-snug">
+                        Showing shortest road distance path. This ignores modelled flood-risk zones.
                       </div>
                     )}
                   </div>
 
                   {/* Collapsible Turn-by-Turn Steps */}
                   {routeSteps.length > 0 && (
-                    <div className="pt-2 border-t border-slate-200">
+                    <div className="pt-2.5 border-t border-line">
                       <button
                         type="button"
                         onClick={() => setStepsOpen(!stepsOpen)}
-                        className="w-full min-h-[40px] px-3 py-2 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-between transition"
+                        className="w-full min-h-[42px] px-3 py-2 bg-surface hover:bg-subtle border border-line rounded-control text-sm font-semibold text-ink flex items-center justify-between transition-colors"
                       >
                         <span>Directions ({routeSteps.length} steps)</span>
                         {stepsOpen ? (
-                          <ChevronUp className="w-4 h-4 text-slate-500" />
+                          <ChevronUp className="w-4 h-4 text-ink-muted" />
                         ) : (
-                          <ChevronDown className="w-4 h-4 text-slate-500" />
+                          <ChevronDown className="w-4 h-4 text-ink-muted" />
                         )}
                       </button>
 
                       {stepsOpen && (
-                        <div className="mt-2 bg-white border border-slate-200 rounded-xl p-2.5 space-y-2 max-h-56 overflow-y-auto text-xs text-slate-700">
+                        <div className="mt-2 bg-surface border border-line rounded-panel p-3 space-y-2 max-h-56 overflow-y-auto text-xs text-ink">
                           {routeData?.start?.snap_distance_m > 10 && (
-                            <div className="pb-1.5 border-b border-slate-100 text-slate-600">
+                            <div className="pb-1.5 border-b border-line text-ink-muted">
                               • Proceed ~{Math.round(routeData.start.snap_distance_m)} m from your marked point to the nearest mapped road.
                             </div>
                           )}
                           <ol className="space-y-1.5 list-decimal list-inside">
                             {routeSteps.map((st) => (
-                              <li key={st.step_number} className="leading-snug text-slate-800">
+                              <li key={st.step_number} className="leading-snug text-ink">
                                 <span className="font-medium">{st.instruction}</span>
                               </li>
                             ))}
                           </ol>
                           {routeData?.destination?.snap_distance_m > 10 && (
-                            <div className="pt-1.5 border-t border-slate-100 text-slate-600">
+                            <div className="pt-1.5 border-t border-line text-ink-muted">
                               • Continue ~{Math.round(routeData.destination.snap_distance_m)} m from the mapped road to the shelter.
                             </div>
                           )}
@@ -471,40 +473,38 @@ export default function CitizenPanel({
                   )}
 
                   {/* Fixed Caution Line */}
-                  <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-300 text-amber-950 text-xs leading-snug">
+                  <div className="p-3 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-[#78350F] text-xs leading-snug">
                     Route follows mapped OpenStreetMap roads. Road conditions and flooding are not verified. Follow instructions from local authorities.
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200 text-sm sm:text-base text-slate-700">
-                    National Emergency Helpline:{' '}
-                    <a
-                      href="tel:112"
-                      className="text-blue-700 underline font-semibold"
-                    >
+                  <div className="pt-2 border-t border-line text-sm text-ink">
+                    National emergency helpline:{' '}
+                    <a href="tel:112" className="text-brand underline font-semibold">
                       112
                     </a>
                   </div>
                 </div>
 
                 {routeError && (
-                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-900 text-sm">
+                  <div className="p-3.5 rounded-panel bg-emergency-soft border border-emergency-border text-emergency-ink text-sm">
                     {routeError}
                   </div>
                 )}
 
-                {/* Secondary actions */}
                 <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                   {recommendedList.length > 1 && (
                     <button
+                      type="button"
                       onClick={onNextShelter}
-                      className="min-h-[44px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm sm:text-base font-medium rounded-xl border border-slate-300 transition"
+                      className="min-h-[44px] px-3.5 py-2 bg-canvas hover:bg-subtle text-ink text-sm font-medium rounded-control border border-line transition-colors"
                     >
-                      {shelterIndex === 0 ? 'See 2nd nearest' : 'Back to nearest'}
+                      {shelterIndex === 0 ? 'See 2nd shelter' : 'Back to 1st shelter'}
                     </button>
                   )}
                   <button
+                    type="button"
                     onClick={onStartOver}
-                    className="min-h-[44px] px-3.5 py-2 text-slate-600 hover:text-slate-900 text-sm sm:text-base font-medium underline underline-offset-4 flex items-center gap-1.5 transition ml-auto"
+                    className="min-h-[44px] px-3.5 py-2 text-ink-muted hover:text-ink text-sm font-medium underline underline-offset-4 flex items-center gap-1.5 transition-colors ml-auto"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Start over</span>
@@ -512,13 +512,14 @@ export default function CitizenPanel({
                 </div>
               </div>
             ) : (
-              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
-                <p className="text-base text-slate-800">
-                  We could not find an open shelter nearby right now. Please call 112 or press the SOS button.
+              <div className="p-4 rounded-panel bg-canvas border border-line space-y-3">
+                <p className="text-sm sm:text-base text-ink">
+                  No open shelters were found nearby right now. Call 112 in an emergency or use the SOS form to log a demo request.
                 </p>
                 <button
+                  type="button"
                   onClick={onStartOver}
-                  className="w-full min-h-[48px] px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-900 text-base font-medium rounded-xl transition"
+                  className="w-full min-h-[44px] px-4 py-2 bg-subtle hover:bg-line/70 text-ink text-sm font-semibold rounded-control border border-line transition-colors"
                 >
                   Start over
                 </button>
@@ -527,21 +528,22 @@ export default function CitizenPanel({
           </div>
         )}
 
-        {/* ================= FOOTER: HOW CALCULATED + DISCLAIMER ================= */}
-        <div className="pt-4 border-t border-slate-200 space-y-3">
+        {/* Footer: How calculated + Demo Notice */}
+        <div className="pt-4 border-t border-line space-y-2.5">
           <button
+            type="button"
             onClick={onOpenHowCalculated}
-            className="w-full min-h-[48px] px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-base font-medium rounded-xl border border-slate-300 flex items-center justify-center gap-2 transition"
+            className="w-full min-h-[44px] px-4 py-2 bg-canvas hover:bg-subtle text-ink text-sm font-semibold rounded-control border border-line flex items-center justify-center gap-2 transition-colors"
           >
-            <HelpCircle className="w-5 h-5 text-blue-600" />
+            <HelpCircle className="w-4 h-4 text-brand shrink-0" />
             <span>How is this calculated?</span>
           </button>
 
-          <div className="flex items-center justify-center gap-2 text-sm text-slate-600 text-center">
-            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold uppercase shrink-0">
-              DEMO
+          <div className="flex items-center justify-center gap-2 text-xs text-ink-muted text-center flex-wrap">
+            <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
+              Demo data
             </span>
-            <span>Model trained on Assam data; predictions are estimates.</span>
+            <span>Model trained on Assam data; scores are susceptibility estimates.</span>
           </div>
         </div>
       </div>

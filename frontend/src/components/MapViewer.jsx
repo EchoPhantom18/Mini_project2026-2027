@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
+import { PROVENANCE_BADGE, getRiskToken, getVerificationToken } from '../tokens/statusTokens';
 
 // Fix Leaflet's default icon missing in React bundlers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -11,29 +12,30 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-// Cached static & memoized Leaflet icons (prevents Marker DOM recreation on every render)
+// Unified geometric SVG marker helpers (distinct shapes: shelter pentagon, user pin, SOS triangle-shield)
+const buildShelterSvg = (fillHex) => `
+  <div style="width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 4px rgba(15,23,42,0.28));">
+      <path d="M16 3L28 13V26C28 27.6569 26.6569 29 25 29H7C5.34315 29 4 27.6569 4 26V13L16 3Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M16 12V22M11 17H21" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+    </svg>
+  </div>
+`;
+
 const SHELTER_ICON_NEAREST = L.divIcon({
   className: 'custom-shelter-marker',
-  html: `
-    <div style="background-color: #059669; color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px rgba(0,0,0,0.25); border: 2px solid white; font-size: 14px;">
-      <span>🏠</span>
-    </div>
-  `,
+  html: buildShelterSvg('#15803D'),
   iconSize: [34, 34],
-  iconAnchor: [17, 17],
-  popupAnchor: [0, -18]
+  iconAnchor: [17, 29],
+  popupAnchor: [0, -28]
 });
 
 const SHELTER_ICON_DEFAULT = L.divIcon({
   className: 'custom-shelter-marker',
-  html: `
-    <div style="background-color: #2563eb; color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px rgba(0,0,0,0.25); border: 2px solid white; font-size: 14px;">
-      <span>🏠</span>
-    </div>
-  `,
+  html: buildShelterSvg('#1D4ED8'),
   iconSize: [34, 34],
-  iconAnchor: [17, 17],
-  popupAnchor: [0, -18]
+  iconAnchor: [17, 29],
+  popupAnchor: [0, -28]
 });
 
 const createShelterIcon = (isNearest = false) =>
@@ -43,15 +45,18 @@ const USER_LOCATION_ICON = L.divIcon({
   className: 'custom-user-marker',
   html: `
     <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
-      <div style="background-color: #2563eb; color: white; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.25); border: 2px solid white; margin-bottom: 4px;">
+      <div style="background-color: #1D4ED8; color: #FFFFFF; padding: 3px 8px; border-radius: 8px; font-weight: 600; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,0.2); border: 1.5px solid #FFFFFF; margin-bottom: 3px;">
         You are here
       </div>
-      <div style="width: 16px; height: 16px; border-radius: 50%; background-color: #2563eb; border: 3px solid white; box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);"></div>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="12" cy="12" r="10" fill="#1D4ED8" fill-opacity="0.2"/>
+        <circle cx="12" cy="12" r="6" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2.5"/>
+      </svg>
     </div>
   `,
-  iconSize: [100, 42],
-  iconAnchor: [50, 34],
-  popupAnchor: [0, -34]
+  iconSize: [100, 48],
+  iconAnchor: [50, 38],
+  popupAnchor: [0, -38]
 });
 
 const createUserIcon = () => USER_LOCATION_ICON;
@@ -72,21 +77,23 @@ const createSOSIcon = (urgency, isSelected = false) => {
   const key = `${rounded}-${isSelected}`;
   if (SOS_ICON_CACHE.has(key)) return SOS_ICON_CACHE.get(key);
 
-  const isCritical = urgency >= 85;
-  const ringStyle = isSelected
-    ? 'background-color: #2563eb; border: 3px solid #ffffff; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.6), 0 4px 10px rgba(0,0,0,0.3); transform: scale(1.25); z-index: 1000;'
-    : 'background-color: #dc2626; border: 2px solid white; box-shadow: 0 4px 8px rgba(220, 38, 38, 0.5);';
+  const fillHex = isSelected ? '#1D4ED8' : '#DC2626';
+  const strokeHex = '#FFFFFF';
+  const size = isSelected ? 40 : 34;
 
   const icon = L.divIcon({
     className: `custom-sos-marker ${isSelected ? 'sos-selected' : ''}`,
     html: `
-      <div class="${isCritical && !isSelected ? 'pulse-sos' : ''}" style="${ringStyle} color: white; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; transition: all 0.2s;">
-        <span>${rounded}</span>
+      <div style="width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; position: relative;">
+        <svg width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
+          <path d="M18 3L33 18L18 33L3 18L18 3Z" fill="${fillHex}" stroke="${strokeHex}" stroke-width="2.2" stroke-linejoin="round"/>
+        </svg>
+        <span style="position: absolute; color: #FFFFFF; font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums;">${rounded}</span>
       </div>
     `,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
-    popupAnchor: [0, -20]
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -(size / 2 + 4)]
   });
   SOS_ICON_CACHE.set(key, icon);
   return icon;
@@ -97,16 +104,19 @@ const createSOSClusterIcon = (count, maxUrgency, hasSelected = false) => {
   const key = `${count}-${maxUrgency >= 85}-${hasSelected}`;
   if (SOS_CLUSTER_CACHE.has(key)) return SOS_CLUSTER_CACHE.get(key);
 
-  const ringStyle = hasSelected
-    ? 'background-color: #2563eb; border: 3px solid #ffffff; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.6), 0 4px 10px rgba(0,0,0,0.3); transform: scale(1.2); z-index: 1000;'
-    : 'background-color: #b91c1c; border: 2px solid white; box-shadow: 0 4px 10px rgba(185, 28, 28, 0.55);';
+  const fillHex = hasSelected ? '#1D4ED8' : '#B91C1C';
 
   const icon = L.divIcon({
     className: `custom-sos-cluster ${hasSelected ? 'cluster-selected' : ''}`,
     html: `
-      <div class="${maxUrgency >= 85 && !hasSelected ? 'pulse-sos' : ''}" style="${ringStyle} color: white; width: 40px; height: 40px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; line-height: 1.05; transition: all 0.2s;">
-        <span>${count}</span>
-        <span style="font-size: 8px; font-weight: 700;">SOS</span>
+      <div style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; position: relative;">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
+          <path d="M20 2L38 20L20 38L2 20L20 2Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round"/>
+        </svg>
+        <div style="position: absolute; color: #FFFFFF; display: flex; flex-direction: column; align-items: center; line-height: 1; font-family: 'JetBrains Mono', monospace;">
+          <span style="font-size: 11px; font-weight: 700;">${count}</span>
+          <span style="font-size: 8px; font-weight: 600;">SOS</span>
+        </div>
       </div>
     `,
     iconSize: [40, 40],
@@ -281,10 +291,7 @@ function CitizenMapClickHandler({ enabled, onMapClick }) {
 }
 
 function getSoftAreaColor(riskScore) {
-  if (riskScore >= 75) return '#ef4444';
-  if (riskScore >= 50) return '#f97316';
-  if (riskScore >= 25) return '#f59e0b';
-  return '#10b981';
+  return getRiskToken(riskScore).hex;
 }
 
 export default React.memo(function MapViewer({
@@ -321,16 +328,21 @@ export default React.memo(function MapViewer({
     [zonesGeoJSON?.summary]
   );
 
-  // In Citizen view, show only the 2 nearest shelters
+  // In Citizen view, show only the 2 nearest active shelters with available capacity
   const visibleShelters = useMemo(() => {
     if (!isCitizen) return shelters || [];
     if (recommendedShelters && recommendedShelters.length > 0) {
       return recommendedShelters.slice(0, 2);
     }
     if (!shelters || shelters.length === 0) return [];
+    const activeWithSpace = shelters.filter((s) => {
+      const avail = s.available_capacity ?? ((s.capacity || 0) - (s.current_occupancy || 0));
+      return (s.status || '').toLowerCase() === 'active' && avail > 0;
+    });
+    const candidates = activeWithSpace.length > 0 ? activeWithSpace : shelters;
     const refLat = userLocation?.lat ?? defaultCenter[0];
     const refLon = userLocation?.lon ?? defaultCenter[1];
-    return [...shelters]
+    return [...candidates]
       .sort((a, b) => {
         const da = (a.lat - refLat) ** 2 + (a.lon - refLon) ** 2;
         const db = (b.lat - refLat) ** 2 + (b.lon - refLon) ** 2;
@@ -338,6 +350,23 @@ export default React.memo(function MapViewer({
       })
       .slice(0, 2);
   }, [isCitizen, shelters, recommendedShelters, userLocation]);
+
+  const nearestShelterId = useMemo(() => {
+    if (!isCitizen || !userLocation || visibleShelters.length === 0) return null;
+    let bestId = null;
+    let bestDist = Infinity;
+    for (const s of visibleShelters) {
+      const dist =
+        s.distance_km != null
+          ? Number(s.distance_km)
+          : Math.hypot((s.lat - userLocation.lat) * 111.0, (s.lon - userLocation.lon) * 99.6);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestId = s.id;
+      }
+    }
+    return bestId;
+  }, [isCitizen, userLocation, visibleShelters]);
 
   const activeCitizenShelterId = isCitizen
     ? (selectedShelterId ?? visibleShelters[0]?.id ?? null)
@@ -520,7 +549,7 @@ export default React.memo(function MapViewer({
   };
 
   return (
-    <div className="relative isolate z-0 w-full h-full">
+    <div className="relative isolate z-0 w-full max-w-full h-full overflow-hidden">
       <MapContainer
         center={defaultCenter}
         zoom={12}
@@ -668,10 +697,12 @@ export default React.memo(function MapViewer({
           </>
         )}
 
-        {/* Relief Shelters (Citizen: selected shelter permanent label inside bounds, others on hover/tap; Authority: all) */}
-        {visibleShelters.map((shelter, idx) => {
-          const isNearest = isCitizen && idx === 0;
-          const isSelectedCitizenShelter = isCitizen && shelter.id === activeCitizenShelterId;
+        {/* Relief Shelters (Citizen: plain markers before location; Nearest badge/label only after location is set) */}
+        {visibleShelters.map((shelter) => {
+          const hasCitizenLocation = Boolean(isCitizen && userLocation);
+          const isNearest = Boolean(hasCitizenLocation && shelter.id === nearestShelterId);
+          const isSelectedCitizenShelter = Boolean(hasCitizenLocation && shelter.id === activeCitizenShelterId);
+          const vTok = getVerificationToken(shelter.data_status);
 
           // Keep permanent label inward from map edges
           let tooltipDir = 'top';
@@ -701,10 +732,10 @@ export default React.memo(function MapViewer({
                   permanent
                   direction={tooltipDir}
                   offset={tooltipOffset}
-                  className="citizen-shelter-tooltip bg-white/95 text-slate-900 border border-slate-300 shadow-md rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                  className="citizen-shelter-tooltip bg-surface text-ink border border-line rounded-control px-2.5 py-1 text-xs font-semibold"
                 >
                   <span>
-                    {isNearest ? 'Nearest · ' : ''}
+                    {isNearest ? 'Nearest: ' : ''}
                     {shelter.name}
                   </span>
                 </Tooltip>
@@ -714,54 +745,49 @@ export default React.memo(function MapViewer({
                   key={`hover-${shelter.id}`}
                   direction="top"
                   offset={[0, -18]}
-                  className="citizen-shelter-tooltip bg-white/95 text-slate-900 border border-slate-300 shadow-sm rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                  className="citizen-shelter-tooltip bg-surface text-ink border border-line rounded-control px-2.5 py-1 text-xs font-semibold"
                 >
                   <span>
-                    {isNearest ? 'Nearest · ' : ''}
+                    {isNearest ? 'Nearest: ' : ''}
                     {shelter.name}
                   </span>
                 </Tooltip>
               )}
               <Popup className="custom-leaflet-popup">
-                <div className="p-1 font-sans text-slate-800 text-sm">
-                  <div className="flex items-center gap-1.5 font-bold text-base text-blue-700">
+                <div className="p-1 font-sans text-ink text-sm">
+                  <div className="flex items-center gap-1.5 font-bold text-base text-brand">
                     <Home className="w-4 h-4 shrink-0" />
                     <span>{shelter.name}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                  <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                     {isNearest && (
-                      <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold uppercase">
+                      <span className="inline-block px-2 py-0.5 rounded-control bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7] text-xs font-semibold">
                         Nearest
                       </span>
                     )}
                     {shelter.data_status && (
-                      <span className={`inline-block px-2 py-0.5 rounded border text-xs font-bold uppercase ${
-                        shelter.data_status === 'verified'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : shelter.data_status === 'stale'
-                          ? 'bg-amber-50 text-amber-800 border-amber-300'
-                          : 'bg-slate-100 text-slate-700 border-slate-300'
-                      }`}>
-                        {shelter.data_status}
+                      <span className={`inline-block px-2 py-0.5 rounded-control text-xs font-semibold ${vTok.badgeClass}`}>
+                        {vTok.label}
                       </span>
                     )}
                   </div>
-                  <div className="mt-1.5 space-y-1">
+                  <div className="mt-2 space-y-1 text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span>Available space: <b>{shelter.available_capacity} beds</b></span>
-                      <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold uppercase">
-                        capacity is demo data
+                      <span className={`px-1.5 py-0.5 rounded-control text-xs font-medium ${PROVENANCE_BADGE.demo}`}>
+                        Capacity is demo data
                       </span>
                     </div>
-                    <div>Status: <span className="font-semibold text-emerald-600">{shelter.status}</span></div>
-                    <div>National Emergency: <a href="tel:112" className="text-blue-600 underline font-semibold">112</a></div>
+                    <div>Status: <span className="font-semibold text-[#047857]">{shelter.status}</span></div>
+                    <div>National emergency: <a href="tel:112" className="text-brand underline font-semibold">112</a></div>
                   </div>
                   {!isCitizen && onSetRouteEnd && (
                     <button
+                      type="button"
                       onClick={() => onSetRouteEnd(shelter.lat, shelter.lon, shelter.name)}
-                      className="mt-2 w-full text-xs py-1 px-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium transition"
+                      className="mt-2 w-full text-xs py-1.5 px-2.5 bg-brand hover:bg-brand-hover text-white rounded-control font-semibold transition-colors"
                     >
-                      Evacuate to this Shelter
+                      Evacuate to this shelter
                     </button>
                   )}
                 </div>
@@ -785,27 +811,27 @@ export default React.memo(function MapViewer({
                 }}
               >
                 <Popup className="custom-leaflet-popup">
-                  <div className="p-1 font-sans text-slate-800">
-                    <div className="flex items-center justify-between gap-2 border-b pb-1">
-                      <div className="flex items-center gap-1.5 font-bold text-sm text-red-700">
-                        <LifeBuoy className="w-4 h-4" />
-                        <span>SOS Rescue #{sos.id}</span>
+                  <div className="p-1 font-sans text-ink">
+                    <div className="flex items-center justify-between gap-2 border-b border-line pb-1.5">
+                      <div className="flex items-center gap-1.5 font-bold text-sm text-emergency-ink">
+                        <LifeBuoy className="w-4 h-4 text-emergency" />
+                        <span>SOS rescue #{sos.id}</span>
                       </div>
-                      <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-red-100 text-red-800 border border-red-300">
+                      <span className="px-1.5 py-0.5 text-xs font-bold rounded-control bg-emergency-soft text-emergency-ink border border-emergency-border font-mono tabular-nums">
                         {Math.round(sos.urgency_score)}/100
                       </span>
                     </div>
                     <div className="mt-1.5 text-xs space-y-1">
                       <div>
-                        Urgency Score (demo): <b className="text-red-700">{sos.urgency_score}/100</b>{' '}
-                        <span className="text-[10px] text-slate-500 font-normal">({sos.priority_level || 'Distress'})</span>
+                        Urgency score (demo): <b className="text-emergency-ink font-mono">{sos.urgency_score}/100</b>{' '}
+                        <span className="text-ink-muted">({sos.priority_level || 'Distress'})</span>
                       </div>
-                      <div>Water Level: <b className="text-red-600">{sos.water_depth_level}</b></div>
-                      <div>People Trapped: <b>{sos.people_count}</b></div>
+                      <div>Water depth: <b className="text-ink">{sos.water_depth_level}</b></div>
+                      <div>People trapped: <b className="font-mono">{sos.people_count}</b></div>
                       <div>Citizen: <b>{sos.citizen_name}</b></div>
-                      <div>Phone: <span className="font-mono text-slate-700">{maskPhone(sos.phone)}</span></div>
+                      <div>Phone: <span className="font-mono text-ink">{maskPhone(sos.phone)}</span></div>
                       {sos.assigned_team && (
-                        <div className="text-emerald-700 font-medium">Assigned: {sos.assigned_team}</div>
+                        <div className="text-[#047857] font-medium">Assigned: {sos.assigned_team}</div>
                       )}
                     </div>
                   </div>
@@ -823,10 +849,10 @@ export default React.memo(function MapViewer({
               icon={createSOSClusterIcon(cluster.items.length, maxUrgency, hasSelected)}
             >
               <Popup className="custom-leaflet-popup">
-                <div className="p-1 font-sans text-slate-800 max-w-[260px] space-y-2">
-                  <div className="flex items-center justify-between gap-2 border-b pb-1">
-                    <span className="font-bold text-sm text-red-700">
-                      {cluster.items.length} Nearby SOS Calls
+                <div className="p-1 font-sans text-ink max-w-[260px] space-y-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-line pb-1">
+                    <span className="font-bold text-sm text-emergency-ink">
+                      {cluster.items.length} nearby SOS calls
                     </span>
                   </div>
                   <div className="space-y-2 max-h-48 overflow-y-auto">
@@ -834,18 +860,18 @@ export default React.memo(function MapViewer({
                       <div
                         key={sos.id}
                         onClick={() => onSelectSOS && onSelectSOS(sos.id)}
-                        className={`text-xs border-b border-slate-200 pb-1.5 last:border-b-0 last:pb-0 cursor-pointer p-1 rounded transition ${
-                          selectedSOSId === sos.id ? 'bg-blue-50 border-blue-300' : 'hover:bg-slate-50'
+                        className={`text-xs border-b border-line pb-1.5 last:border-b-0 last:pb-0 cursor-pointer p-1.5 rounded-control transition-colors ${
+                          selectedSOSId === sos.id ? 'bg-brand-soft' : 'hover:bg-canvas'
                         }`}
                       >
-                        <div className="font-bold text-slate-900 flex items-center justify-between">
-                          <span>#{sos.id} · {sos.citizen_name}</span>
-                          <span className="text-red-700 font-mono">({Math.round(sos.urgency_score)})</span>
+                        <div className="font-bold text-ink flex items-center justify-between gap-2">
+                          <span className="truncate">#{sos.id} · {sos.citizen_name}</span>
+                          <span className="text-emergency-ink font-mono shrink-0">({Math.round(sos.urgency_score)})</span>
                         </div>
-                        <div className="text-slate-600">
-                          Water: <b>{sos.water_depth_level}</b> · People: <b>{sos.people_count}</b>
+                        <div className="text-ink-muted">
+                          Water: <b className="text-ink">{sos.water_depth_level}</b> · People: <b className="text-ink">{sos.people_count}</b>
                         </div>
-                        <div className="text-slate-600">
+                        <div className="text-ink-muted">
                           Phone: <span className="font-mono">{maskPhone(sos.phone)}</span>
                         </div>
                       </div>
@@ -858,41 +884,43 @@ export default React.memo(function MapViewer({
         })}
       </MapContainer>
 
-      {/* CITIZEN VIEW: Minimal tap hint pill when no location selected yet */}
+      {/* CITIZEN VIEW: Single non-overlapping tap hint when no location selected yet */}
       {isCitizen && !userLocation && !isSOSOpen && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur border border-slate-300 rounded-full px-4 py-2 shadow-md text-base text-slate-800 font-medium pointer-events-none whitespace-nowrap">
-          Tap anywhere on the map to mark your location
+        <div className="absolute top-3 inset-x-3 z-[1000] flex justify-center pointer-events-none">
+          <div className="max-w-full bg-surface border border-line rounded-panel px-3.5 py-1.5 shadow-surface text-xs sm:text-sm text-ink font-medium text-center leading-snug">
+            Tap anywhere on the map to mark your location
+          </div>
         </div>
       )}
 
       {/* CITIZEN VIEW: Simulated Weather Pill (only when a simulation is active) */}
       {isCitizen && activeScenario?.isSimulated && (
-        <div className="absolute top-3 right-3 z-[1000] bg-amber-100 text-amber-900 border border-amber-300 rounded-full px-3 py-1 shadow-sm text-xs font-bold uppercase tracking-wider">
-          SIMULATED: {activeScenario.name}
+        <div className={`absolute top-3 right-3 z-[1000] rounded-control px-3 py-1.5 shadow-surface text-xs font-semibold ${PROVENANCE_BADGE.simulated}`}>
+          Simulated: {activeScenario.name}
         </div>
       )}
 
       {/* CITIZEN VIEW: Route Legend when a route is shown */}
       {isCitizen && citizenRouteDisplay && (
-        <div className="absolute bottom-2.5 left-2.5 z-[1000] bg-white/95 backdrop-blur border border-slate-300 rounded-xl px-2.5 py-2 shadow-md text-[11px] text-slate-800 space-y-1 max-w-[235px]">
-          <div className="font-bold text-slate-900 text-[11px] border-b border-slate-200 pb-0.5">
-            Route Legend
+        <div className="absolute bottom-2.5 left-2.5 z-[1000] bg-surface border border-line rounded-panel px-3 py-2.5 shadow-surface text-xs text-ink space-y-1.5 max-w-[240px]">
+          <div className="font-semibold text-ink text-xs border-b border-line pb-1">
+            Route legend
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-block w-5 h-1.5 rounded-full bg-emerald-600 border border-white shadow-xs shrink-0"></span>
-            <span>Safe route <span className="text-slate-500">(lower modelled risk)</span></span>
+            <span className="inline-block w-5 h-1.5 rounded-control bg-safe shrink-0"></span>
+            <span>Safe route <span className="text-ink-muted">(lower modelled risk)</span></span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-block w-5 border-t-[3px] border-dashed border-blue-600 shrink-0"></span>
+            <span className="inline-block w-5 border-t-[3px] border-dashed border-brand shrink-0"></span>
             <span>Shortest route</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-block w-5 border-t-2 border-dashed border-slate-700 shrink-0"></span>
+            <span className="inline-block w-5 border-t-2 border-dashed border-ink-muted shrink-0"></span>
             <span>Access connector</span>
           </div>
-          <div className="flex items-center gap-2 text-[10px] text-slate-600">
-            <span className="inline-block w-5 text-center font-bold text-emerald-700 shrink-0">▲</span>
-            <span>Travel direction along road</span>
+          <div className="flex items-center gap-2 text-xs text-ink-muted">
+            <span className="inline-block w-5 text-center font-bold text-safe shrink-0">▲</span>
+            <span>Travel direction</span>
           </div>
         </div>
       )}
@@ -904,28 +932,28 @@ export default React.memo(function MapViewer({
             <button
               type="button"
               onClick={() => setIsLegendExpanded(true)}
-              className="flex items-center gap-2 bg-white/95 backdrop-blur border border-slate-300 rounded-xl px-3.5 py-2 shadow-lg text-xs font-semibold text-slate-800 hover:text-blue-700 transition"
+              className="flex items-center gap-2 bg-surface border border-line rounded-panel px-3.5 py-2 shadow-surface text-xs font-semibold text-ink hover:text-brand transition-colors"
             >
-              <Layers className="w-4 h-4 text-blue-600" />
-              <span>Map Legend & Scenario</span>
+              <Layers className="w-4 h-4 text-brand" />
+              <span>Map legend &amp; scenario</span>
               {activeScenario?.isSimulated && (
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 uppercase">
-                  SIMULATED
+                <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold ${PROVENANCE_BADGE.simulated}`}>
+                  Simulated
                 </span>
               )}
-              <ChevronUp className="w-4 h-4 text-slate-400 ml-1" />
+              <ChevronUp className="w-4 h-4 text-ink-muted ml-1" />
             </button>
           ) : (
-            <div className="bg-white/95 backdrop-blur border border-slate-300 rounded-2xl p-4 shadow-xl text-xs text-slate-800 space-y-3 max-h-[80vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Layers className="w-4 h-4 text-blue-600" />
-                  <span>Map Legend & Scenario</span>
+            <div className="bg-surface border border-line rounded-panel p-4 shadow-surface text-xs text-ink space-y-3 max-h-[80vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-2 border-b border-line">
+                <div className="flex items-center gap-2 font-semibold text-ink">
+                  <Layers className="w-4 h-4 text-brand" />
+                  <span>Map legend &amp; scenario</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsLegendExpanded(false)}
-                  className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
+                  className="p-1 rounded-control hover:bg-subtle text-ink-muted hover:text-ink transition-colors"
                   title="Collapse"
                 >
                   <ChevronDown className="w-4 h-4" />
@@ -935,27 +963,27 @@ export default React.memo(function MapViewer({
               {/* Scenario section */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 text-xs break-words">
+                  <span className="font-semibold text-ink text-xs break-words">
                     {activeScenario?.name || 'Demo scenario: moderate rainfall (assumed)'}
                   </span>
                   {activeScenario?.isSimulated ? (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 uppercase shrink-0">
-                      SIMULATED
+                    <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.simulated}`}>
+                      Simulated
                     </span>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
-                      BASELINE
+                    <span className="px-1.5 py-0.5 rounded-control text-xs font-medium bg-canvas text-ink-muted border border-line shrink-0">
+                      Baseline
                     </span>
                   )}
                 </div>
 
-                <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                <div className="text-xs text-ink-muted flex items-center justify-between gap-2">
                   <span>{activeScenario?.description || '7d 65 mm · 15d 145 mm · 30d 280 mm'}</span>
                   {activeScenario?.isSimulated && onResetScenario && (
                     <button
                       type="button"
                       onClick={onResetScenario}
-                      className="text-blue-600 hover:text-blue-800 underline font-semibold shrink-0"
+                      className="text-brand hover:text-brand-hover underline font-semibold shrink-0"
                     >
                       Reset
                     </button>
@@ -963,8 +991,8 @@ export default React.memo(function MapViewer({
                 </div>
 
                 {activeScenario?.isSimulated && simulationResult && (
-                  <div className="pt-2 border-t border-slate-200 space-y-1.5 text-[11px]">
-                    <div className="text-slate-700 space-y-0.5">
+                  <div className="pt-2 border-t border-line space-y-1.5 text-xs">
+                    <div className="text-ink space-y-0.5">
                       <div>
                         • <b>{(simulationResult.zone_impact?.newly_high_risk_zones_count || 0) + (simulationResult.zone_impact?.newly_critical_zones_count || 0)}</b> zones moved to High/Critical
                       </div>
@@ -978,15 +1006,15 @@ export default React.memo(function MapViewer({
 
                     {onSetMapCompareMode && (
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-slate-500 font-medium">Compare:</span>
-                        <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                        <span className="text-ink-muted font-medium">Compare:</span>
+                        <div className="flex items-center bg-subtle p-0.5 rounded-control border border-line">
                           <button
                             type="button"
                             onClick={() => onSetMapCompareMode('before')}
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${
+                            className={`px-2 py-0.5 rounded-control text-xs font-semibold transition-colors ${
                               mapCompareMode === 'before'
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900'
+                                ? 'bg-surface text-ink'
+                                : 'text-ink-muted hover:text-ink'
                             }`}
                           >
                             Before
@@ -994,10 +1022,10 @@ export default React.memo(function MapViewer({
                           <button
                             type="button"
                             onClick={() => onSetMapCompareMode('after')}
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold transition ${
+                            className={`px-2 py-0.5 rounded-control text-xs font-semibold transition-colors ${
                               mapCompareMode === 'after'
-                                ? 'bg-purple-600 text-white shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900'
+                                ? 'bg-brand text-white'
+                                : 'text-ink-muted hover:text-ink'
                             }`}
                           >
                             After
@@ -1010,39 +1038,39 @@ export default React.memo(function MapViewer({
               </div>
 
               {/* Risk scale legend */}
-              <div className="pt-2 border-t border-slate-200 space-y-1.5">
-                <div className="font-semibold text-slate-800 text-xs">
-                  Flood Risk Scale (1 km Grid)
+              <div className="pt-2 border-t border-line space-y-1.5">
+                <div className="font-semibold text-ink text-xs">
+                  Flood risk scale (1 km grid)
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="grid grid-cols-2 gap-1.5 text-xs">
                   <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded bg-emerald-500"></span>
-                    <span className="text-slate-700">Safe (&lt;25)</span>
+                    <span className="w-3 h-3 rounded-control bg-safe"></span>
+                    <span className="text-ink">Low (&lt;25)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded bg-amber-500"></span>
-                    <span className="text-slate-700">Moderate (25–50)</span>
+                    <span className="w-3 h-3 rounded-control bg-moderate"></span>
+                    <span className="text-ink">Moderate (25–50)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded bg-orange-500"></span>
-                    <span className="text-slate-700">High (50–75)</span>
+                    <span className="w-3 h-3 rounded-control bg-high"></span>
+                    <span className="text-ink">High (50–75)</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded bg-red-600"></span>
-                    <span className="text-slate-700">Critical (75+)</span>
+                    <span className="w-3 h-3 rounded-control bg-critical"></span>
+                    <span className="text-ink">Critical (75+)</span>
                   </div>
                 </div>
               </div>
 
               {/* Marker note */}
-              <div className="pt-2 border-t border-slate-200 text-[11px] text-slate-600 space-y-1">
-                <div className="font-semibold text-slate-800">SOS Distress Markers</div>
-                <p className="leading-tight">
-                  Number on marker = <b>Urgency Score (0–100)</b> based on water depth, vulnerable individuals, and zone flood severity.
+              <div className="pt-2 border-t border-line text-xs text-ink-muted space-y-1">
+                <div className="font-semibold text-ink">SOS markers</div>
+                <p className="leading-snug">
+                  Diamond number = <b>Urgency score (0–100)</b> from water depth, vulnerabilities, and zone severity.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-slate-200 text-[10px] text-slate-500 text-center italic">
+              <div className="pt-2 border-t border-line text-xs text-ink-muted text-center">
                 Model trained on Assam data; predictions are estimates.
               </div>
             </div>

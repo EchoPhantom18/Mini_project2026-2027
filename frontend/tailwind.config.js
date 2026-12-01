@@ -7,11 +7,52 @@ export default {
   theme: {
     extend: {
       colors: {
-        safe: '#10b981',
-        moderate: '#f59e0b',
-        high: '#f97316',
-        critical: '#ef4444'
-      }
+        // Base system palette
+        canvas: '#F4F6F8',
+        surface: '#FFFFFF',
+        subtle: '#E9EEF3',
+        line: '#CBD5E1',
+        ink: {
+          DEFAULT: '#0F172A',
+          muted: '#475569',
+        },
+        brand: {
+          DEFAULT: '#1D4ED8',
+          hover: '#1E40AF',
+          soft: '#EFF6FF',
+          border: '#BFDBFE',
+        },
+        // Fixed semantic status palette
+        emergency: {
+          DEFAULT: '#DC2626',
+          hover: '#B91C1C',
+          soft: '#FEF2F2',
+          border: '#FCA5A5',
+          ink: '#7F1D1D',
+        },
+        safe: '#15803D',
+        moderate: '#B45309',
+        high: '#C2410C',
+        critical: '#B91C1C',
+      },
+      fontFamily: {
+        sans: [
+          "'Noto Sans'",
+          "'Noto Sans Devanagari'",
+          "'Noto Sans Bengali'",
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
+        mono: ["'JetBrains Mono'", 'ui-monospace', 'SFMono-Regular', 'monospace'],
+      },
+      borderRadius: {
+        control: '8px',
+        panel: '12px',
+      },
+      boxShadow: {
+        surface: '0 2px 8px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06)',
+      },
     },
   },
   plugins: [],

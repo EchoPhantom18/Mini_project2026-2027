@@ -1,27 +1,24 @@
 import React, { useState } from 'react';
-import { MapPin, ShieldCheck, Navigation, X, ArrowRight } from 'lucide-react';
+import { MapPin, ShieldAlert, Navigation, ArrowRight } from 'lucide-react';
 
 const SCREENS = [
   {
     icon: MapPin,
-    color: 'bg-blue-600',
-    title: '1. Allow location',
+    title: '1. Mark your location',
     description:
-      'Share where you are or tap your spot on the map so we can check flood danger right around you.'
+      'Use your current location, tap a spot on the map, or choose a Guwahati landmark to begin.'
   },
   {
-    icon: ShieldCheck,
-    color: 'bg-amber-600',
-    title: '2. See how safe your area is',
+    icon: ShieldAlert,
+    title: '2. Review your flood risk score',
     description:
-      'Get a clear safety alert in plain words and color — Low, Moderate, or High flood risk.'
+      'See the 0–100 flood susceptibility score for your grid cell and what drives it. Scores show relative susceptibility, not guaranteed safety.'
   },
   {
     icon: Navigation,
-    color: 'bg-emerald-600',
-    title: '3. Follow the safe route',
+    title: '3. Compare shelters and routes',
     description:
-      'Find the nearest dry shelter and follow directions that go around flooded roads.'
+      'View nearby relief shelters, their verification status, and mapped OpenStreetMap road directions.'
   }
 ];
 
@@ -49,46 +46,51 @@ export default function WelcomeModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-100 relative">
-        {/* Skip / Close */}
+    <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="welcome-modal-title"
+        className="bg-surface border border-line rounded-panel max-w-md w-full p-5 sm:p-6 shadow-surface text-ink relative"
+      >
         <button
+          type="button"
           onClick={handleSkip}
-          className="absolute top-4 right-4 text-slate-400 hover:text-white px-3 py-1.5 rounded-lg text-base font-medium transition"
+          className="absolute top-4 right-4 text-ink-muted hover:text-ink hover:bg-subtle px-3 py-1.5 rounded-control text-sm font-medium transition-colors"
           aria-label="Skip welcome guide"
         >
           Skip
         </button>
 
-        {/* Step Indicator Dots */}
-        <div className="flex items-center gap-2 mb-6">
+        {/* Step Indicator */}
+        <div className="flex items-center gap-2 mb-5">
           {SCREENS.map((_, idx) => (
             <div
               key={idx}
-              className={`h-2 rounded-full transition-all ${
-                idx === step ? 'w-8 bg-blue-500' : 'w-2 bg-slate-700'
+              className={`h-1.5 rounded-control transition-colors ${
+                idx === step ? 'w-8 bg-brand' : 'w-3 bg-line'
               }`}
             />
           ))}
         </div>
 
-        {/* Icon */}
-        <div className={`w-14 h-14 rounded-2xl ${current.color} flex items-center justify-center mb-5 shadow-lg`}>
-          <Icon className="w-7 h-7 text-white" />
+        <div className="w-12 h-12 rounded-panel bg-brand-soft border border-brand-border flex items-center justify-center mb-4">
+          <Icon className="w-6 h-6 text-brand" />
         </div>
 
-        {/* Content (min 16px) */}
-        <h2 className="text-2xl font-bold text-white mb-3">{current.title}</h2>
-        <p className="text-base text-slate-300 leading-relaxed mb-8">
+        <h2 id="welcome-modal-title" className="text-xl font-bold text-ink mb-2">
+          {current.title}
+        </h2>
+        <p className="text-base text-ink-muted leading-relaxed mb-6">
           {current.description}
         </p>
 
-        {/* Action Button (min 48px tall) */}
         <button
+          type="button"
           onClick={handleNext}
-          className="w-full min-h-[48px] px-5 py-3 bg-blue-600 hover:bg-blue-500 text-white text-base font-semibold rounded-xl flex items-center justify-center gap-2 transition shadow-lg shadow-blue-600/25"
+          className="w-full min-h-[48px] px-5 py-3 bg-brand hover:bg-brand-hover text-white text-base font-semibold rounded-control flex items-center justify-center gap-2 transition-colors"
         >
-          <span>{isLast ? 'Get Started' : 'Next'}</span>
+          <span>{isLast ? 'Get started' : 'Next'}</span>
           <ArrowRight className="w-5 h-5" />
         </button>
       </div>

@@ -214,3 +214,28 @@ def test_api_shelters_invalid_coordinates(client):
     """Test out-of-range latitude returns 422 validation error."""
     response = client.get("/shelters/recommend?lat=99.0&lon=91.73")
     assert response.status_code == 422
+
+
+def test_recommend_shelters_ulubari_proximity_order(db):
+    """Near Ulubari/South Sarania Road, nearby Nehru Stadium must rank ahead of distant Khanapara."""
+    res = recommend_shelters(lat=26.173, lon=91.771, db=db, limit=3, include_route=False)
+    shelters = res["recommended_shelters"]
+    assert len(shelters) == 3
+
+    top = shelters[0]
+    assert "Nehru Stadium" in top["name"]
+    assert top["distance_km"] < 2.5
+
+    names = [s["name"] for s in shelters]
+    assert not any("Khanapara" in n for n in names[:2])
+
+
+def test_api_get_shelter_ulubari_proximity(client):
+    """GET /shelters/recommend at Ulubari/South Sarania Road ranks Nehru Stadium #1."""
+    response = client.get("/shelters/recommend?lat=26.173&lon=91.771&limit=3&include_route=false")
+    assert response.status_code == 200
+    shelters = response.json()["recommended_shelters"]
+    assert len(shelters) == 3
+    assert "Nehru Stadium" in shelters[0]["name"]
+    assert shelters[0]["distance_km"] < 2.5
+    assert not any("Khanapara" in s["name"] for s in shelters[:2])

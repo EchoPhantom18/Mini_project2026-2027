@@ -2,75 +2,119 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-canvas: #F4F6F8;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #E9EEF3;
+  --border-default: #CBD5E1;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --brand-primary: #1D4ED8;
+  --brand-primary-hover: #1E40AF;
+  --status-emergency: #DC2626;
+  --status-low: #15803D;
+  --status-moderate: #B45309;
+  --status-high: #C2410C;
+  --status-critical: #B91C1C;
+  --status-simulated: #5B21B6;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --shadow-surface: 0 2px 8px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
 @layer base {
-  body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
   }
-  
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+  }
+
   code, pre {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
   }
 }
 
-/* Custom Scrollbars */
+/* Light, subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 9999px;
+  background: #94A3B8;
+  border-radius: var(--radius-control);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #64748B;
 }
 
-/* Leaflet Container Customization */
+/* Calmer Leaflet basemap so routes, shelters, and SOS pins stand out cleanly */
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background-color: #0b1120 !important;
-}
-
-.citizen-muted-map.leaflet-container,
-.authority-muted-map.leaflet-container {
-  background-color: #f8fafc !important;
+  background-color: var(--bg-subtle) !important;
+  font-family: 'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, sans-serif;
 }
 
 .citizen-muted-map .leaflet-tile-pane,
 .authority-muted-map .leaflet-tile-pane {
-  opacity: 0.85;
+  opacity: 0.9;
+  filter: grayscale(35%) saturate(65%) contrast(96%) brightness(1.03);
 }
 
 .leaflet-tooltip.citizen-shelter-tooltip {
+  width: max-content !important;
+  max-width: 185px !important;
   white-space: normal !important;
-  max-width: 170px;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   text-align: center;
-  line-height: 1.25;
+  line-height: 1.3;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-surface);
 }
 
-/* Pulse animation for SOS markers */
-@keyframes pulse-ring {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
-  }
-  70% {
-    transform: scale(1.15);
-    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
-  }
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
-  }
+.leaflet-popup-content-wrapper {
+  border-radius: var(--radius-panel) !important;
+  box-shadow: var(--shadow-surface) !important;
 }
 
-.pulse-sos {
-  animation: pulse-ring 2s infinite cubic-bezier(0.45, 0, 0.55, 1);
+.leaflet-control-attribution {
+  max-width: 100% !important;
+  white-space: normal !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

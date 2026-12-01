@@ -3,10 +3,10 @@ backend/shelters/recommender.py - Multi-Criteria Emergency Shelter Recommendatio
 Smart India Hackathon (Team Enigma)
 
 Recommends optimal relief centers for citizens and authorities by dynamically scoring:
-1. Proximity / Haversine distance from citizen GPS location (40% weight)
-2. Live flood risk of the shelter's enclosing 1 km zone (30% weight)
-3. Physical terrain elevation from SRTM DEM (15% weight - higher ground resilience)
-4. Available bed capacity and operational status (15% weight)
+1. Proximity / Haversine distance from citizen GPS location (65% weight)
+2. Live flood risk of the shelter's enclosing 1 km zone (20% weight)
+3. Physical terrain elevation from SRTM DEM (7.5% weight - higher ground resilience)
+4. Available bed capacity and operational status (7.5% weight)
 
 Penalizes shelters located in flooded/critical zones or those at full capacity.
 Optionally computes the safe evacuation route to the top recommended shelter.
@@ -23,16 +23,16 @@ from backend import model_service
 from backend.routing.router import find_safe_route
 
 
-# Default multi-criteria weights
-WEIGHT_DISTANCE = 0.40
-WEIGHT_FLOOD_RISK = 0.30
-WEIGHT_ELEVATION = 0.15
-WEIGHT_CAPACITY = 0.15
+# Default multi-criteria weights (proximity-first for urban evacuation)
+WEIGHT_DISTANCE = 0.65
+WEIGHT_FLOOD_RISK = 0.20
+WEIGHT_ELEVATION = 0.075
+WEIGHT_CAPACITY = 0.075
 
 # Physical thresholds for normalization
 MIN_ELEVATION_M = 40.0   # Baseline floodplain elevation in Guwahati
 MAX_ELEVATION_M = 120.0  # Safe elevated ridge/hilltop in Kamrup
-MAX_DISTANCE_KM = 30.0   # Maximum practical evacuation radius
+MAX_DISTANCE_KM = 12.0   # Urban evacuation proximity cutoff
 CAPACITY_SATURATION = 500 # Shelters with >= 500 free beds get maximum capacity score
 
 
@@ -85,7 +85,7 @@ def calculate_shelter_suitability(
         composite *= 0.25  # 75% penalty if situated in critical flood zone
         warning = "Critical Hazard: Enclosing zone is severely flood-inundated."
     elif zone_risk >= 50.0:
-        composite *= 0.70  # 30% penalty if in high flood zone
+        composite *= 0.95  # Mild 5% penalty with hazard warning preserved
         warning = "Warning: Surrounding zone has high flood exposure."
 
     score = round(max(0.0, min(100.0, composite)), 1)
