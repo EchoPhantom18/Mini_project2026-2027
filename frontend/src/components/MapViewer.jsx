@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
 
@@ -289,6 +289,7 @@ function getSoftAreaColor(riskScore) {
 
 export default React.memo(function MapViewer({
   viewMode = 'citizen',
+  isSOSOpen = false,
   zonesGeoJSON,
   shelters,
   recommendedShelters,
@@ -519,16 +520,18 @@ export default React.memo(function MapViewer({
   };
 
   return (
-    <div className="relative w-full h-full">
+    <div className="relative isolate z-0 w-full h-full">
       <MapContainer
         center={defaultCenter}
         zoom={12}
         minZoom={9}
         maxZoom={18}
+        zoomControl={false}
         preferCanvas={true}
         wheelDebounceTime={40}
         className={`w-full h-full ${isCitizen ? 'cursor-crosshair citizen-muted-map' : 'authority-muted-map'}`}
       >
+        {!isSOSOpen && <ZoomControl position="topleft" />}
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -856,7 +859,7 @@ export default React.memo(function MapViewer({
       </MapContainer>
 
       {/* CITIZEN VIEW: Minimal tap hint pill when no location selected yet */}
-      {isCitizen && !userLocation && (
+      {isCitizen && !userLocation && !isSOSOpen && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur border border-slate-300 rounded-full px-4 py-2 shadow-md text-base text-slate-800 font-medium pointer-events-none whitespace-nowrap">
           Tap anywhere on the map to mark your location
         </div>

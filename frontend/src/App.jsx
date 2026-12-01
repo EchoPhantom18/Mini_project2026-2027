@@ -703,9 +703,10 @@ export default function App() {
         </div>
 
         {/* Right / Top Map Canvas */}
-        <div className="flex-1 h-[42vh] sm:h-full relative">
+        <div className="flex-1 h-[42vh] sm:h-full relative isolate z-0">
           <MapViewer
             viewMode={activeTab}
+            isSOSOpen={isSOSModalOpen}
             zonesGeoJSON={mapCompareMode === 'before' && baselineZonesGeoJSON ? baselineZonesGeoJSON : zonesGeoJSON}
             shelters={shelters}
             recommendedShelters={shelterRecommendations?.recommended_shelters}
