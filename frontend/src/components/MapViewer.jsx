@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, GeoJSON, Marker, Popup, Circle, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
 
@@ -109,6 +109,61 @@ const createPointIcon = (color, label) => {
   });
 };
 
+// Direction arrow icon along active route polyline (rotationDeg: 0=North, 90=East)
+const createDirectionArrowIcon = (rotationDeg, color = '#059669') => {
+  return L.divIcon({
+    className: 'custom-route-arrow',
+    html: `
+      <div style="width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; transform: rotate(${rotationDeg}deg); pointer-events: none;">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 2L13.5 13L8 10.2L2.5 13L8 2Z" fill="${color}" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+        </svg>
+      </div>
+    `,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9]
+  });
+};
+
+function toLatLngs(coords) {
+  if (!Array.isArray(coords)) return [];
+  return coords.map((pt) => [pt[1], pt[0]]);
+}
+
+function computeRouteArrows(latLngs, targetCount = 7) {
+  if (!Array.isArray(latLngs) || latLngs.length < 2) return [];
+
+  // Calculate cumulative segment lengths in approximate meters
+  const segs = [];
+  let totalDist = 0;
+  for (let i = 0; i < latLngs.length - 1; i++) {
+    const [lat1, lon1] = latLngs[i];
+    const [lat2, lon2] = latLngs[i + 1];
+    const dLat = (lat2 - lat1) * 111320;
+    const dLon = (lon2 - lon1) * 111320 * Math.cos((lat1 * Math.PI) / 180);
+    const len = Math.hypot(dLat, dLon);
+    if (len > 2) {
+      // Bearing in degrees: 0=North, 90=East
+      const bearing = (Math.atan2(dLon, dLat) * 180) / Math.PI;
+      segs.push({ lat1, lon1, lat2, lon2, len, startDist: totalDist, endDist: totalDist + len, bearing });
+      totalDist += len;
+    }
+  }
+  if (totalDist < 120 || segs.length === 0) return [];
+
+  const count = Math.min(targetCount, Math.max(2, Math.floor(totalDist / 650)));
+  const arrows = [];
+  for (let k = 1; k <= count; k++) {
+    const target = totalDist * (0.12 + (0.76 * (k - 0.5)) / count);
+    const seg = segs.find((s) => target >= s.startDist && target <= s.endDist) || segs[segs.length - 1];
+    const frac = Math.min(1, Math.max(0, (target - seg.startDist) / Math.max(seg.len, 1)));
+    const lat = seg.lat1 + (seg.lat2 - seg.lat1) * frac;
+    const lon = seg.lon1 + (seg.lon2 - seg.lon1) * frac;
+    arrows.push({ lat, lon, bearing: seg.bearing });
+  }
+  return arrows;
+}
+
 function MapRecenter({ center }) {
   const map = useMap();
   useEffect(() => {
@@ -117,6 +172,39 @@ function MapRecenter({ center }) {
       map.setView([center[0], center[1]], zoom, { animate: true });
     }
   }, [center, map]);
+  return null;
+}
+
+// Auto-fit map bounds to active route + start/destination markers with safe padding
+function RouteFitBounds({ enabled, routeData, routeMode }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!enabled || !routeData?.routes) return;
+    const active = routeMode === 'shortest' ? routeData.routes.shortest : routeData.routes.safe;
+    const rawCoords = active?.coordinates || active?.geojson?.geometry?.coordinates || [];
+    const points = toLatLngs(rawCoords);
+
+    if (routeData.start?.lat && routeData.start?.lon) {
+      points.push([routeData.start.lat, routeData.start.lon]);
+    }
+    if (routeData.destination?.lat && routeData.destination?.lon) {
+      points.push([routeData.destination.lat, routeData.destination.lon]);
+    }
+
+    if (points.length >= 2) {
+      const bounds = L.latLngBounds(points);
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, {
+          paddingTopLeft: [40, 56],
+          paddingBottomRight: [40, 72],
+          maxZoom: 16,
+          animate: true
+        });
+      }
+    }
+  }, [enabled, routeData, routeMode, map]);
+
   return null;
 }
 
@@ -159,6 +247,7 @@ export default function MapViewer({
   zonesGeoJSON,
   shelters,
   recommendedShelters,
+  selectedShelterId = null,
   sosRequests,
   routeData,
   routeMode = 'safe',
@@ -198,6 +287,43 @@ export default function MapViewer({
       })
       .slice(0, 2);
   }, [isCitizen, shelters, recommendedShelters, userLocation]);
+
+  const activeCitizenShelterId = isCitizen
+    ? (selectedShelterId ?? visibleShelters[0]?.id ?? null)
+    : null;
+
+  // Prepare Citizen route polylines, snap connectors, and direction arrows
+  const citizenRouteDisplay = useMemo(() => {
+    if (!isCitizen || !routeData?.routes) return null;
+    const safeCoords = toLatLngs(
+      routeData.routes.safe?.coordinates || routeData.routes.safe?.geojson?.geometry?.coordinates
+    );
+    const shortestCoords = toLatLngs(
+      routeData.routes.shortest?.coordinates || routeData.routes.shortest?.geojson?.geometry?.coordinates
+    );
+    const activeCoords = routeMode === 'shortest' ? shortestCoords : safeCoords;
+    const altCoords = routeMode === 'shortest' ? safeCoords : shortestCoords;
+
+    if (activeCoords.length < 2) return null;
+
+    const pathsDiffer =
+      safeCoords.length !== shortestCoords.length ||
+      safeCoords.some((pt, i) => Math.abs(pt[0] - (shortestCoords[i]?.[0] ?? 0)) > 1e-4);
+
+    const startConn = toLatLngs(routeData.start?.connector_coordinates);
+    const destConn = toLatLngs(routeData.destination?.connector_coordinates);
+    const arrowColor = routeMode === 'shortest' ? '#2563eb' : '#059669';
+    const arrows = computeRouteArrows(activeCoords, 7);
+
+    return {
+      activeCoords,
+      altCoords: pathsDiffer ? altCoords : [],
+      startConn,
+      destConn,
+      arrows,
+      arrowColor
+    };
+  }, [isCitizen, routeData, routeMode]);
 
   // Cluster close SOS markers in Authority view to prevent overlapping DEMO badges
   const sosClusters = useMemo(() => {
@@ -348,8 +474,11 @@ export default function MapViewer({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
-        {/* Dynamic Map Recenter */}
-        {recenterCoords && <MapRecenter center={recenterCoords} />}
+        {/* Dynamic Map Recenter (only when no active citizen route overrides view) */}
+        {recenterCoords && !(isCitizen && routeData) && <MapRecenter center={recenterCoords} />}
+
+        {/* Auto-fit map bounds to active route in Citizen view */}
+        <RouteFitBounds enabled={isCitizen} routeData={routeData} routeMode={routeMode} />
 
         {/* Zoom to fit all SOS markers on initial load in Authority view */}
         <SOSFitBounds markers={sosRequests} enabled={!isCitizen} />
@@ -387,56 +516,137 @@ export default function MapViewer({
           />
         )}
 
-        {/* Route Lines: STRICTLY CITIZEN VIEW ONLY (Fix: prevents bleeding onto Authority map) */}
-        {isCitizen && routeData && routeData.routes && (
+        {/* Route Lines: STRICTLY CITIZEN VIEW ONLY */}
+        {isCitizen && citizenRouteDisplay && (
           <>
-            {/* Shortest Route */}
-            {routeMode === 'shortest' &&
-              routeData.routes.shortest &&
-              routeData.routes.shortest.geojson && (
-                <GeoJSON
-                  key={`shortest-${routeData.start.lat}-${routeMode}`}
-                  data={routeData.routes.shortest.geojson}
-                  style={{
-                    color: '#d97706',
-                    weight: 5,
-                    opacity: 0.9
-                  }}
-                />
-              )}
+            {/* Alternate route faintly underneath when safe vs shortest differ */}
+            {citizenRouteDisplay.altCoords.length >= 2 && (
+              <Polyline
+                key={`alt-route-${routeMode}-${routeData.start?.snapped_node}-${routeData.destination?.snapped_node}`}
+                positions={citizenRouteDisplay.altCoords}
+                pathOptions={{
+                  color: routeMode === 'shortest' ? '#059669' : '#475569',
+                  weight: 3.5,
+                  opacity: 0.4,
+                  dashArray: routeMode === 'shortest' ? undefined : '6, 8',
+                  lineCap: 'round',
+                  lineJoin: 'round'
+                }}
+              />
+            )}
 
-            {/* Safe Evacuation Route */}
-            {routeMode === 'safe' &&
-              routeData.routes.safe &&
-              routeData.routes.safe.geojson && (
-                <GeoJSON
-                  key={`safe-${routeData.start.lat}-${routeMode}`}
-                  data={routeData.routes.safe.geojson}
-                  style={{
-                    color: '#059669',
-                    weight: 6,
-                    opacity: 0.95
-                  }}
-                />
-              )}
+            {/* Dashed Snap Connectors (real point <-> snapped graph node) */}
+            {citizenRouteDisplay.startConn.length >= 2 && (
+              <Polyline
+                key={`start-conn-${routeData.start?.lat}-${routeData.start?.lon}`}
+                positions={citizenRouteDisplay.startConn}
+                pathOptions={{
+                  color: '#334155',
+                  weight: 2.5,
+                  opacity: 0.85,
+                  dashArray: '4, 6',
+                  lineCap: 'round'
+                }}
+              />
+            )}
+            {citizenRouteDisplay.destConn.length >= 2 && (
+              <Polyline
+                key={`dest-conn-${routeData.destination?.lat}-${routeData.destination?.lon}`}
+                positions={citizenRouteDisplay.destConn}
+                pathOptions={{
+                  color: '#334155',
+                  weight: 2.5,
+                  opacity: 0.85,
+                  dashArray: '4, 6',
+                  lineCap: 'round'
+                }}
+              />
+            )}
+
+            {/* White Casing under active route */}
+            <Polyline
+              key={`casing-${routeMode}-${routeData.start?.snapped_node}-${routeData.destination?.snapped_node}`}
+              positions={citizenRouteDisplay.activeCoords}
+              pathOptions={{
+                color: '#ffffff',
+                weight: 9.5,
+                opacity: 0.96,
+                lineCap: 'round',
+                lineJoin: 'round'
+              }}
+            />
+
+            {/* Active Route Polyline: Safe = solid green; Shortest = dashed blue/slate */}
+            <Polyline
+              key={`active-${routeMode}-${routeData.start?.snapped_node}-${routeData.destination?.snapped_node}`}
+              positions={citizenRouteDisplay.activeCoords}
+              pathOptions={{
+                color: routeMode === 'shortest' ? '#2563eb' : '#059669',
+                weight: 5.5,
+                opacity: 0.96,
+                dashArray: routeMode === 'shortest' ? '10, 8' : undefined,
+                lineCap: 'round',
+                lineJoin: 'round'
+              }}
+            />
+
+            {/* Direction Arrows along active route */}
+            {citizenRouteDisplay.arrows.map((arr, aIdx) => (
+              <Marker
+                key={`arrow-${routeMode}-${aIdx}-${arr.lat.toFixed(4)}`}
+                position={[arr.lat, arr.lon]}
+                icon={createDirectionArrowIcon(arr.bearing, citizenRouteDisplay.arrowColor)}
+                interactive={false}
+              />
+            ))}
           </>
         )}
 
-        {/* Relief Shelters (Citizen: 2 nearest with names & Nearest label; Authority: all) */}
+        {/* Relief Shelters (Citizen: selected shelter permanent label inside bounds, others on hover/tap; Authority: all) */}
         {visibleShelters.map((shelter, idx) => {
           const isNearest = isCitizen && idx === 0;
+          const isSelectedCitizenShelter = isCitizen && shelter.id === activeCitizenShelterId;
+
+          // Keep permanent label inward from map edges
+          let tooltipDir = 'top';
+          let tooltipOffset = [0, -18];
+          if (isSelectedCitizenShelter && userLocation) {
+            if (shelter.lat > userLocation.lat + 0.008) {
+              tooltipDir = 'bottom';
+              tooltipOffset = [0, 18];
+            } else if (shelter.lon > userLocation.lon + 0.02) {
+              tooltipDir = 'left';
+              tooltipOffset = [-18, 0];
+            } else if (shelter.lon < userLocation.lon - 0.02) {
+              tooltipDir = 'right';
+              tooltipOffset = [18, 0];
+            }
+          }
+
           return (
             <Marker
               key={`shelter-${shelter.id}`}
               position={[shelter.lat, shelter.lon]}
-              icon={createShelterIcon(isNearest)}
+              icon={createShelterIcon(isSelectedCitizenShelter || isNearest)}
             >
-              {isCitizen && (
+              {isCitizen && isSelectedCitizenShelter && (
                 <Tooltip
                   permanent
+                  direction={tooltipDir}
+                  offset={tooltipOffset}
+                  className="bg-white/95 text-slate-900 border border-slate-300 shadow-md rounded-md px-2 py-0.5 text-[11px] font-semibold max-w-[165px] whitespace-normal text-center leading-tight"
+                >
+                  <span>
+                    {isNearest ? 'Nearest · ' : ''}
+                    {shelter.name}
+                  </span>
+                </Tooltip>
+              )}
+              {isCitizen && !isSelectedCitizenShelter && (
+                <Tooltip
                   direction="top"
                   offset={[0, -18]}
-                  className="bg-white text-slate-900 border border-slate-300 shadow-sm rounded-md px-2 py-0.5 text-xs font-semibold"
+                  className="bg-white/95 text-slate-900 border border-slate-300 shadow-sm rounded-md px-2 py-0.5 text-[11px] font-semibold max-w-[165px] whitespace-normal text-center leading-tight"
                 >
                   <span>
                     {isNearest ? 'Nearest · ' : ''}
@@ -450,16 +660,29 @@ export default function MapViewer({
                     <Home className="w-4 h-4 shrink-0" />
                     <span>{shelter.name}</span>
                   </div>
-                  {isNearest && (
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold uppercase">
-                      Nearest
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                    {isNearest && (
+                      <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold uppercase">
+                        Nearest
+                      </span>
+                    )}
+                    {shelter.data_status && (
+                      <span className={`inline-block px-2 py-0.5 rounded border text-xs font-bold uppercase ${
+                        shelter.data_status === 'verified'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          : shelter.data_status === 'stale'
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-slate-100 text-slate-700 border-slate-300'
+                      }`}>
+                        {shelter.data_status}
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-1.5 space-y-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span>Available space: <b>{shelter.available_capacity} beds</b></span>
                       <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold uppercase">
-                        DEMO
+                        capacity is demo data
                       </span>
                     </div>
                     <div>Status: <span className="font-semibold text-emerald-600">{shelter.status}</span></div>
@@ -581,10 +804,28 @@ export default function MapViewer({
         </div>
       )}
 
-      {/* CITIZEN VIEW: Route network label when a route is shown */}
-      {isCitizen && routeData && (
-        <div className="absolute bottom-3 left-3 z-[1000] bg-white/95 backdrop-blur border border-slate-300 rounded-lg px-3 py-1.5 shadow-sm text-xs text-slate-700 font-medium">
-          Simplified road network (demo)
+      {/* CITIZEN VIEW: Route Legend when a route is shown */}
+      {isCitizen && citizenRouteDisplay && (
+        <div className="absolute bottom-2.5 left-2.5 z-[1000] bg-white/95 backdrop-blur border border-slate-300 rounded-xl px-2.5 py-2 shadow-md text-[11px] text-slate-800 space-y-1 max-w-[235px]">
+          <div className="font-bold text-slate-900 text-[11px] border-b border-slate-200 pb-0.5">
+            Route Legend
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-block w-5 h-1.5 rounded-full bg-emerald-600 border border-white shadow-xs shrink-0"></span>
+            <span>Safe route <span className="text-slate-500">(lower modelled risk)</span></span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-block w-5 border-t-[3px] border-dashed border-blue-600 shrink-0"></span>
+            <span>Shortest route</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-block w-5 border-t-2 border-dashed border-slate-700 shrink-0"></span>
+            <span>Access connector</span>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-slate-600">
+            <span className="inline-block w-5 text-center font-bold text-emerald-700 shrink-0">▲</span>
+            <span>Travel direction along road</span>
+          </div>
         </div>
       )}
 

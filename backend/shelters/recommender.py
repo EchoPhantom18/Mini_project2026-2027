@@ -12,6 +12,8 @@ Penalizes shelters located in flooded/critical zones or those at full capacity.
 Optionally computes the safe evacuation route to the top recommended shelter.
 """
 
+import os
+from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 
@@ -149,6 +151,15 @@ def recommend_shelters(
 
         avail_cap = max(0, s.capacity - s.current_occupancy)
 
+        # Compute read-time verification data_status
+        v_status = getattr(s, "verification_status", None) or "unverified"
+        v_at = getattr(s, "verified_at", None)
+        stale_days = int(os.getenv("STALE_AFTER_DAYS", "7"))
+        if v_status.lower() == "verified" and v_at:
+            d_status = "stale" if (datetime.utcnow() - v_at) > timedelta(days=stale_days) else "verified"
+        else:
+            d_status = "unverified"
+
         suitability, warning = calculate_shelter_suitability(
             distance_km=dist_km,
             zone_risk=z_risk,
@@ -177,6 +188,8 @@ def recommend_shelters(
             "distance_km": dist_km,
             "suitability_score": suitability,
             "safety_warning": warning,
+            "verification_status": v_status,
+            "data_status": d_status,
             "is_simulated": s.is_simulated or simulated,
             "route_to_shelter": None
         })
@@ -207,14 +220,16 @@ def recommend_shelters(
             )
             top_shelter["route_to_shelter"] = {
                 "distance_km": route_res["routes"]["safe"]["total_distance_km"],
+                "distance_m": route_res["routes"]["safe"]["total_distance_m"],
                 "estimated_time_min": route_res["routes"]["safe"]["estimated_time_min"],
+                "assumed_speed_kmh": route_res["routes"]["safe"]["assumed_speed_kmh"],
                 "safety_status": route_res["routes"]["safe"]["safety_status"],
+                "steps": route_res["routes"]["safe"]["steps"],
                 "geojson": route_res["routes"]["safe"]["geojson"]
             }
         except Exception as e:
-            # If routing snaps to same node or path fails, provide direct line notice
             top_shelter["route_to_shelter"] = {
-                "notice": f"Safe path calculation bypassed: {str(e)}"
+                "error": f"No mapped road route available: {str(e)}"
             }
 
     return {

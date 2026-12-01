@@ -228,24 +228,42 @@ class RouteRequest(BaseModel):
 
 
 class RoutePointInfo(BaseModel):
-    """Snapped node metadata for origin or destination."""
+    """Snapped node metadata and connector geometry for origin or destination."""
     lat: float
     lon: float
     snapped_node: str
+    snapped_lat: float
+    snapped_lon: float
     snap_distance_m: float
+    connector_coordinates: List[List[float]] = []
+    connector_geojson: Optional[Dict[str, Any]] = None
+
+
+class RouteStep(BaseModel):
+    """Turn-by-turn navigation instruction along mapped roads."""
+    step_number: int
+    street_name: str
+    distance_m: float
+    estimated_time_min: float
+    turn_direction: str
+    instruction: str
 
 
 class RoutePathDetails(BaseModel):
-    """Detailed metrics and GeoJSON geometry for a computed route path."""
+    """Detailed metrics, steps, and GeoJSON geometry for a computed route path."""
     nodes_count: int
+    coordinates: List[List[float]] = []
     total_distance_km: float
     total_distance_m: float
     estimated_time_min: float
+    assumed_speed_kmh: float = 15.0
+    time_estimate_note: str = "Estimate assuming 15 km/h evacuation travel speed"
     average_risk_score: float
     max_risk_score: float
     flood_exposed_km: float
     flood_exposed_pct: float
     safety_status: str
+    steps: List[RouteStep] = []
     geojson: Dict[str, Any]
 
 
@@ -261,6 +279,7 @@ class RouteSafetyComparison(BaseModel):
 class RouteResponse(BaseModel):
     """Comprehensive route response containing shortest vs safe evacuation path."""
     status: str
+    graph_source: str = "osm_graphml"
     start: RoutePointInfo
     destination: RoutePointInfo
     safety_comparison: RouteSafetyComparison
@@ -320,6 +339,8 @@ class ShelterRecommendationItem(BaseModel):
     suitability_score: float
     suitability_rank: int
     safety_warning: Optional[str] = None
+    verification_status: str = "unverified"
+    data_status: str = "unverified"
     is_simulated: bool = False
     route_to_shelter: Optional[Dict[str, Any]] = None
 

@@ -318,20 +318,25 @@ export default function App() {
       // Automatically show safe route for top shelter if available
       const top = res.recommended_shelters?.[0];
       if (top) {
-        const r = await calculateRoute(
-          userLocation.lat,
-          userLocation.lon,
-          top.lat,
-          top.lon,
-          15.0,
-          activeScenario.isSimulated ? activeScenario.rain7d : null,
-          activeScenario.isSimulated ? activeScenario.rain15d : null,
-          activeScenario.isSimulated ? activeScenario.rain30d : null,
-          activeScenario.isSimulated
-        ).catch(() => null);
-        if (r) {
+        try {
+          const r = await calculateRoute(
+            userLocation.lat,
+            userLocation.lon,
+            top.lat,
+            top.lon,
+            15.0,
+            activeScenario.isSimulated ? activeScenario.rain7d : null,
+            activeScenario.isSimulated ? activeScenario.rain15d : null,
+            activeScenario.isSimulated ? activeScenario.rain30d : null,
+            activeScenario.isSimulated
+          );
           setRouteData(r);
-          setRecenterCoords([(userLocation.lat + top.lat) / 2, (userLocation.lon + top.lon) / 2]);
+          setRecenterCoords(null);
+        } catch (routeErr) {
+          setRouteData(null);
+          setRouteError(
+            routeErr?.message || 'No mapped road route found between your location and this shelter.'
+          );
         }
       }
       setCitizenStep(3);
@@ -344,34 +349,46 @@ export default function App() {
     }
   };
 
-  // Step 3: Show safest or shortest route for chosen shelter
+  // Step 3: Show safe or shortest route for chosen shelter
   const handleShowCitizenRoute = async (shelter, mode) => {
     if (!userLocation || !shelter) return;
-    setRoutingLoading(true);
     setRouteError('');
-    setRouteMode(mode);
 
-    const alpha = mode === 'shortest' ? 0.0 : 15.0;
+    // Fast low-bandwidth toggle when both safe & shortest paths are already loaded for this shelter
+    const sameOrigin =
+      routeData?.start &&
+      Math.abs(routeData.start.lat - userLocation.lat) < 1e-5 &&
+      Math.abs(routeData.start.lon - userLocation.lon) < 1e-5;
+    const sameDest =
+      routeData?.destination &&
+      Math.abs(routeData.destination.lat - shelter.lat) < 1e-5 &&
+      Math.abs(routeData.destination.lon - shelter.lon) < 1e-5;
+
+    if (sameOrigin && sameDest && routeData?.routes?.safe && routeData?.routes?.shortest) {
+      setRouteMode(mode);
+      return;
+    }
+
+    setRoutingLoading(true);
+    setRouteMode(mode);
     try {
       const res = await calculateRoute(
         userLocation.lat,
         userLocation.lon,
         shelter.lat,
         shelter.lon,
-        alpha,
+        15.0,
         activeScenario.isSimulated ? activeScenario.rain7d : null,
         activeScenario.isSimulated ? activeScenario.rain15d : null,
         activeScenario.isSimulated ? activeScenario.rain30d : null,
         activeScenario.isSimulated
       );
       setRouteData(res);
-      setRecenterCoords([
-        (userLocation.lat + shelter.lat) / 2,
-        (userLocation.lon + shelter.lon) / 2
-      ]);
-    } catch {
+      setRecenterCoords(null);
+    } catch (err) {
+      setRouteData(null);
       setRouteError(
-        'Could not find a road path right now. Please try another shelter or check your connection.'
+        err?.message || 'Could not find a mapped road path right now. Please try another shelter.'
       );
     } finally {
       setRoutingLoading(false);
@@ -379,7 +396,7 @@ export default function App() {
   };
 
   const handleNextShelter = () => {
-    const list = shelterRecommendations?.recommended_shelters || [];
+    const list = (shelterRecommendations?.recommended_shelters || []).slice(0, 2);
     if (!list.length) return;
     const nextIdx = (shelterIndex + 1) % list.length;
     setShelterIndex(nextIdx);
@@ -679,6 +696,7 @@ export default function App() {
             zonesGeoJSON={mapCompareMode === 'before' && baselineZonesGeoJSON ? baselineZonesGeoJSON : zonesGeoJSON}
             shelters={shelters}
             recommendedShelters={shelterRecommendations?.recommended_shelters}
+            selectedShelterId={(shelterRecommendations?.recommended_shelters || []).slice(0, 2)[shelterIndex]?.id ?? null}
             sosRequests={sosRequests}
             routeData={routeData}
             routeMode={routeMode}

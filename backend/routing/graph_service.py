@@ -1,9 +1,10 @@
 """
 backend/routing/graph_service.py - Transportation Graph Service for Safe Evacuation.
 
-Builds and caches the topological road and evacuation corridor network for Kamrup Metropolitan (Guwahati).
-Integrates major arterial highways (NH-27 Bypass, GS Road, Assam Trunk Road, Zoo Road)
-and 1km zone connectors into a complete NetworkX spatial graph.
+Loads the real Guwahati OpenStreetMap road network (data/processed/guwahati_roads.graphml)
+with multi-vertex street geometries, lengths, and street names, and maps every junction
+to its enclosing 1 km flood-risk zone in Kamrup Metropolitan.
+Falls back to the simplified arterial graph only if the GraphML file is absent.
 """
 
 import math
@@ -12,13 +13,14 @@ from typing import Dict, Any, List, Tuple, Optional
 import networkx as nx
 import numpy as np
 from scipy.spatial import cKDTree
-from shapely.geometry import Point, LineString
 
-from ml.config import ZONES_GRID_PATH, STATIC_FEATURES_PATH
+from ml.config import PROCESSED_DIR
 
 
 # Earth radius for Haversine distance
 EARTH_RADIUS_M = 6371000.0
+GUWAHATI_GRAPHML_PATH = PROCESSED_DIR / "guwahati_roads.graphml"
+DEFAULT_LAT_COS = math.cos(math.radians(26.15))
 
 
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -42,7 +44,6 @@ GUWAHATI_ARTERIAL_NODES = [
     ("PANBAZAR_CHOWK", "Panbazar (Cotton University / Court)", 26.1880, 91.7500),
     ("PALTAN_BAZAR", "Paltan Bazar (Guwahati Railway Station)", 26.1800, 91.7520),
     ("ULUBARI_CHARIALI", "Ulubari (Nehru Stadium / B.Borooah)", 26.1740, 91.7580),
-    ("BHANGAGARH", "Bhangagarh (GMCH Hospital Junction)", 26.1610, 26.1610),  # Corrected below
     ("BHANGAGARH_JUNC", "Bhangagarh (GMCH Hospital Junction)", 26.1610, 91.7700),
     ("GANESHGURI", "Ganeshguri Flyover (Dispur Entry)", 26.1520, 91.7820),
     ("DISPUR_LAST_GATE", "Dispur Capital Complex (Secretariat)", 26.1440, 91.7920),
@@ -110,6 +111,25 @@ GUWAHATI_ARTERIAL_CORRIDORS = [
 ]
 
 
+def normalize_edge_name(raw_name: Any) -> str:
+    """Normalizes OSM edge street names; returns 'unnamed road' when missing."""
+    if raw_name is None:
+        return "unnamed road"
+    if isinstance(raw_name, (list, tuple)):
+        parts = []
+        for item in raw_name:
+            if item is not None:
+                s = str(item).strip()
+                if s and s.lower() not in ("nan", "none"):
+                    if s not in parts:
+                        parts.append(s)
+        return " / ".join(parts) if parts else "unnamed road"
+    s = str(raw_name).strip()
+    if not s or s.lower() in ("nan", "none"):
+        return "unnamed road"
+    return s
+
+
 class RoadGraphService:
     """Singleton service maintaining the transportation network graph."""
 
@@ -119,112 +139,171 @@ class RoadGraphService:
         self.kdtree: Optional[cKDTree] = None
         self.node_id_list: List[str] = []
         self.zone_lookup: Dict[str, str] = {}  # node_id -> zone_id
+        self.graph_source: str = "uninitialized"
 
-    def build_graph(self, static_df, grid_geojson):
-        """Constructs the hybrid road network connecting arterial corridors and 1km zones."""
-        print("[Router] Building road and evacuation network graph...")
-        G = nx.Graph()
-
-        # 1. Add Arterial Highway Nodes
-        for node_id, name, lat, lon in GUWAHATI_ARTERIAL_NODES:
-            G.add_node(node_id, name=name, lat=lat, lon=lon, kind="arterial")
-            self.node_positions[node_id] = (lat, lon)
-
-        # 2. Add 1km Grid Zone Centroid Nodes (Kamrup Metropolitan)
+    def _build_zone_lookup_from_df(self, static_df) -> Tuple[Optional[cKDTree], List[str], List[Tuple[str, float, float]]]:
+        """Builds a KDTree of Kamrup Metropolitan 1km zone centroids for flood-risk mapping."""
+        if static_df is None or len(static_df) == 0:
+            return None, [], []
         km_zones = static_df[static_df["district"] == "Kamrup Metropolitan"]
-        for _, zrow in km_zones.iterrows():
-            zid = zrow["zone_id"]
-            lat = float(zrow["centroid_lat"])
-            lon = float(zrow["centroid_lon"])
-            node_key = f"ZONE_{zid}"
-            G.add_node(
-                node_key,
-                name=f"Zone {zid}",
-                lat=lat,
-                lon=lon,
-                kind="zone_centroid",
-                zone_id=zid
-            )
-            self.node_positions[node_key] = (lat, lon)
-            self.zone_lookup[node_key] = zid
-
-        # 3. Add Arterial Highway Corridors
-        for u, v, name, length_m, speed_kmh in GUWAHATI_ARTERIAL_CORRIDORS:
-            if u in G.nodes and v in G.nodes:
-                lat1, lon1 = self.node_positions[u]
-                lat2, lon2 = self.node_positions[v]
-                G.add_edge(
-                    u, v,
-                    name=name,
-                    length_m=length_m,
-                    speed_kmh=speed_kmh,
-                    road_type="arterial",
-                    geometry=[[lon1, lat1], [lon2, lat2]]
-                )
-
-        # 4. Add 8-Connectivity Grid Transit Connectors between neighboring zones
-        # Group zones by coordinate grid to identify adjacent cells
+        if len(km_zones) == 0:
+            return None, [], []
         zone_coords = [
-            (zid, float(r["centroid_lat"]), float(r["centroid_lon"]))
+            (str(zid), float(r["centroid_lat"]), float(r["centroid_lon"]))
             for zid, r in km_zones.set_index("zone_id").iterrows()
         ]
-
-        # Use KDTree to connect each zone centroid to its closest neighboring zone centroids
-        km_tree_coords = np.array([[c[1], c[2]] for c in zone_coords])
+        km_tree_coords = np.array([[c[1], c[2] * DEFAULT_LAT_COS] for c in zone_coords])
         km_zids = [c[0] for c in zone_coords]
-        km_tree = cKDTree(km_tree_coords)
+        return cKDTree(km_tree_coords), km_zids, zone_coords
 
-        # Query up to 8 nearest neighbors within ~1.6 km (~0.015 degrees)
-        for idx, (zid, lat, lon) in enumerate(zone_coords):
-            u_node = f"ZONE_{zid}"
-            dists, indices = km_tree.query([lat, lon], k=9)  # k=9 includes self
-            for dist_deg, n_idx in zip(dists, indices):
-                if n_idx != idx and dist_deg < 0.016:  # within ~1.6 km
-                    v_zid = km_zids[n_idx]
-                    v_node = f"ZONE_{v_zid}"
-                    v_lat, v_lon = zone_coords[n_idx][1], zone_coords[n_idx][2]
-                    dist_m = haversine_distance(lat, lon, v_lat, v_lon)
-                    if not G.has_edge(u_node, v_node):
-                        G.add_edge(
-                            u_node, v_node,
-                            name=f"Zone Connector ({zid} - {v_zid})",
-                            length_m=round(dist_m, 1),
-                            speed_kmh=30.0,
-                            road_type="local",
-                            geometry=[[lon, lat], [v_lon, v_lat]]
-                        )
+    def build_graph(self, static_df, grid_geojson, graphml_path: Optional[Path] = None):
+        """
+        Constructs the evacuation road network from real OSM GraphML geometries if available,
+        otherwise falls back to the simplified arterial/zone connector graph.
+        """
+        self.node_positions = {}
+        self.zone_lookup = {}
+        self.node_id_list = []
 
-        # 5. Connect Arterial Highway nodes to their nearest enclosing zone centroids
-        for node_id, _, a_lat, a_lon in GUWAHATI_ARTERIAL_NODES:
-            dist_deg, nearest_zone_idx = km_tree.query([a_lat, a_lon], k=1)
-            nearest_zid = km_zids[nearest_zone_idx]
-            z_node = f"ZONE_{nearest_zid}"
-            z_lat, z_lon = zone_coords[nearest_zone_idx][1], zone_coords[nearest_zone_idx][2]
-            d_m = haversine_distance(a_lat, a_lon, z_lat, z_lon)
-            if not G.has_edge(node_id, z_node):
+        target_graphml = Path(graphml_path) if graphml_path else GUWAHATI_GRAPHML_PATH
+        km_tree, km_zids, zone_coords = self._build_zone_lookup_from_df(static_df)
+
+        if target_graphml.exists():
+            import osmnx as ox
+            print(f"[Router] Loading OSM road network from {target_graphml}...")
+            G_raw = ox.load_graphml(target_graphml)
+            G_undir = ox.convert.to_undirected(G_raw)
+
+            G = nx.Graph()
+            for nid, nd in G_undir.nodes(data=True):
+                n_str = str(nid)
+                lat = float(nd["y"])
+                lon = float(nd["x"])
+                G.add_node(n_str, lat=lat, lon=lon, kind="osm_junction")
+                self.node_positions[n_str] = (lat, lon)
+                if km_tree is not None:
+                    _, nearest_idx = km_tree.query([lat, lon * DEFAULT_LAT_COS], k=1)
+                    self.zone_lookup[n_str] = km_zids[nearest_idx]
+
+            for u, v, _, data in G_undir.edges(keys=True, data=True):
+                u_str, v_str = str(u), str(v)
+                if u_str == v_str:
+                    continue
+                u_lat, u_lon = self.node_positions[u_str]
+                v_lat, v_lon = self.node_positions[v_str]
+
+                raw_len = data.get("length")
+                try:
+                    length_m = float(raw_len) if raw_len is not None else haversine_distance(u_lat, u_lon, v_lat, v_lon)
+                except (TypeError, ValueError):
+                    length_m = haversine_distance(u_lat, u_lon, v_lat, v_lon)
+
+                street_name = normalize_edge_name(data.get("name"))
+
+                geom_obj = data.get("geometry")
+                geom_coords = None
+                if geom_obj is not None and hasattr(geom_obj, "coords"):
+                    pts = [[round(float(x), 7), round(float(y), 7)] for x, y in geom_obj.coords]
+                    if len(pts) >= 2:
+                        geom_coords = pts
+
+                if G.has_edge(u_str, v_str):
+                    existing = G.get_edge_data(u_str, v_str)
+                    if length_m >= existing["length_m"]:
+                        continue
+
                 G.add_edge(
-                    node_id, z_node,
-                    name=f"Feeder Connector to {nearest_zid}",
-                    length_m=max(50.0, round(d_m, 1)),
-                    speed_kmh=30.0,
-                    road_type="connector",
-                    geometry=[[a_lon, a_lat], [z_lon, z_lat]]
+                    u_str,
+                    v_str,
+                    name=street_name,
+                    length_m=round(length_m, 2),
+                    road_type=str(data.get("highway") or "road"),
+                    geometry=geom_coords,
                 )
 
-        self.graph = G
+            self.graph = G
+            self.graph_source = "osm_graphml"
+        else:
+            print("[Router] Building fallback simplified road and evacuation network graph...")
+            G = nx.Graph()
 
-        # Build KDTree for fast O(log N) nearest-node coordinate lookups
+            for node_id, name, lat, lon in GUWAHATI_ARTERIAL_NODES:
+                G.add_node(node_id, name=name, lat=lat, lon=lon, kind="arterial")
+                self.node_positions[node_id] = (lat, lon)
+
+            for zid, lat, lon in zone_coords:
+                node_key = f"ZONE_{zid}"
+                G.add_node(node_key, name=f"Zone {zid}", lat=lat, lon=lon, kind="zone_centroid", zone_id=zid)
+                self.node_positions[node_key] = (lat, lon)
+                self.zone_lookup[node_key] = zid
+
+            for u, v, name, length_m, speed_kmh in GUWAHATI_ARTERIAL_CORRIDORS:
+                if u in G.nodes and v in G.nodes:
+                    lat1, lon1 = self.node_positions[u]
+                    lat2, lon2 = self.node_positions[v]
+                    G.add_edge(
+                        u, v,
+                        name=name,
+                        length_m=length_m,
+                        speed_kmh=speed_kmh,
+                        road_type="arterial",
+                        geometry=[[lon1, lat1], [lon2, lat2]]
+                    )
+
+            if km_tree is not None:
+                for idx, (zid, lat, lon) in enumerate(zone_coords):
+                    u_node = f"ZONE_{zid}"
+                    dists, indices = km_tree.query([lat, lon * DEFAULT_LAT_COS], k=9)
+                    for dist_deg, n_idx in zip(dists, indices):
+                        if n_idx != idx and dist_deg < 0.016:
+                            v_zid = km_zids[n_idx]
+                            v_node = f"ZONE_{v_zid}"
+                            v_lat, v_lon = zone_coords[n_idx][1], zone_coords[n_idx][2]
+                            dist_m = haversine_distance(lat, lon, v_lat, v_lon)
+                            if not G.has_edge(u_node, v_node):
+                                G.add_edge(
+                                    u_node, v_node,
+                                    name="unnamed road",
+                                    length_m=round(dist_m, 1),
+                                    speed_kmh=30.0,
+                                    road_type="local",
+                                    geometry=None
+                                )
+
+                for node_id, _, a_lat, a_lon in GUWAHATI_ARTERIAL_NODES:
+                    _, nearest_zone_idx = km_tree.query([a_lat, a_lon * DEFAULT_LAT_COS], k=1)
+                    nearest_zid = km_zids[nearest_zone_idx]
+                    z_node = f"ZONE_{nearest_zid}"
+                    z_lat, z_lon = zone_coords[nearest_zone_idx][1], zone_coords[nearest_zone_idx][2]
+                    d_m = haversine_distance(a_lat, a_lon, z_lat, z_lon)
+                    if not G.has_edge(node_id, z_node):
+                        G.add_edge(
+                            node_id, z_node,
+                            name="unnamed road",
+                            length_m=max(50.0, round(d_m, 1)),
+                            speed_kmh=30.0,
+                            road_type="connector",
+                            geometry=None
+                        )
+
+            self.graph = G
+            self.graph_source = "synthetic_fallback"
+
+        # Build KDTree using cos(lat)-scaled coordinates for accurate metric snapping
         self.node_id_list = list(self.node_positions.keys())
-        coords_matrix = np.array([self.node_positions[nid] for nid in self.node_id_list])
+        coords_matrix = np.array([
+            [self.node_positions[nid][0], self.node_positions[nid][1] * DEFAULT_LAT_COS]
+            for nid in self.node_id_list
+        ])
         self.kdtree = cKDTree(coords_matrix)
 
-        print(f"[Router] Road graph initialized: {len(G.nodes)} nodes, {len(G.edges)} edges.")
+        print(f"[Router] Road graph initialized ({self.graph_source}): {len(self.graph.nodes)} nodes, {len(self.graph.edges)} edges.")
 
     def find_nearest_node(self, lat: float, lon: float) -> Tuple[str, float]:
         """Finds the nearest graph node to a given GPS coordinate in O(log N) time."""
         if self.kdtree is None:
             raise RuntimeError("Graph not built yet.")
-        dist_deg, idx = self.kdtree.query([lat, lon])
+        _, idx = self.kdtree.query([lat, lon * DEFAULT_LAT_COS])
         node_id = self.node_id_list[idx]
         node_lat, node_lon = self.node_positions[node_id]
         dist_m = haversine_distance(lat, lon, node_lat, node_lon)
