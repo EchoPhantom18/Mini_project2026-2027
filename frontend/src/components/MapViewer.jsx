@@ -277,13 +277,18 @@ export default function MapViewer({
     });
 
     const props = feature.properties;
-    const relLabel = props.reliability_label || 'High';
-    const relBasis = props.reliability_basis || 'district';
+    const relLabel = props.reliability_label || 'Not available';
+    const relBasis = props.reliability_basis || 'none';
     const pctRank = props.percentile_rank !== undefined && props.percentile_rank !== null ? `${props.percentile_rank}th percentile` : '';
 
-    const relBg = relLabel === 'High' ? '#ecfdf5' : relLabel === 'Moderate' ? '#fffbeb' : '#fef2f2';
-    const relText = relLabel === 'High' ? '#065f46' : relLabel === 'Moderate' ? '#92400e' : '#991b1b';
-    const relBorder = relLabel === 'High' ? '#a7f3d0' : relLabel === 'Moderate' ? '#fde68a' : '#fecaca';
+    const relBg = relLabel === 'High' ? '#ecfdf5' : relLabel === 'Moderate' ? '#fffbeb' : relLabel === 'Low' ? '#fef2f2' : '#f1f5f9';
+    const relText = relLabel === 'High' ? '#065f46' : relLabel === 'Moderate' ? '#92400e' : relLabel === 'Low' ? '#991b1b' : '#475569';
+    const relBorder = relLabel === 'High' ? '#a7f3d0' : relLabel === 'Moderate' ? '#fde68a' : relLabel === 'Low' ? '#fecaca' : '#cbd5e1';
+    const basisTooltip = relBasis === 'district'
+      ? 'Based on stored per-district evaluation metrics from existing model and dataset.'
+      : relBasis.startsWith('fold-level')
+      ? `Based on GroupKFold cross-validation metrics (${relBasis}).`
+      : 'Evaluation metrics unavailable for this district.';
 
     const popupHtml = `
       <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.35; max-width: 260px; color: #1e293b;">
@@ -302,13 +307,13 @@ export default function MapViewer({
           Empirical susceptibility index (never interpreted as flood probability).
         </div>
 
-        <div style="margin-bottom: 6px; padding: 4px 6px; background: ${relBg}; border: 1px solid ${relBorder}; border-radius: 6px;">
+        <div style="margin-bottom: 6px; padding: 4px 6px; background: ${relBg}; border: 1px solid ${relBorder}; border-radius: 6px;" title="${basisTooltip}">
           <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-weight: 700; color: ${relText}; text-transform: uppercase; font-size: 9px;">Reliability: ${relLabel}</span>
+            <span style="font-weight: 700; color: ${relText}; text-transform: uppercase; font-size: 9px;" title="${basisTooltip}">Reliability: ${relLabel}</span>
             <span style="font-size: 9px; color: ${relText};">Basis: ${relBasis}</span>
           </div>
           <div style="font-size: 9px; color: ${relText}; margin-top: 2px;">
-            Derived from stored GroupKFold cross-validation metrics.
+            ${basisTooltip}
           </div>
         </div>
 

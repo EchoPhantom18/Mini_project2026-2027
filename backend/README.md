@@ -75,7 +75,7 @@ Predicts calibrated flood risk score (0–100) for custom physical features.
 ---
 
 ### `GET /zones`
-Returns a standard **GeoJSON FeatureCollection** of 1 km grid zones with real-time calculated risk scores.
+Returns a standard **GeoJSON FeatureCollection** of 1 km grid zones with calculated demo flood-susceptibility risk scores, reliability badges, and district percentile ranks.
 Each zone geometry is ready to render directly on a Leaflet map.
 
 **Query Parameters:**
@@ -151,7 +151,7 @@ Returns `safety_comparison` metrics (risk reduction percentage, distance overhea
 ---
 
 ### `GET /shelters`
-Returns verified emergency relief shelters with real DEM elevations, capacities, and occupancies.
+Returns emergency relief shelters with real DEM elevations, verification status (`verified`, `stale`, `unverified`), and demo capacities/occupancies.
 
 ---
 
@@ -160,7 +160,7 @@ Multi-criteria ranking engine recommending optimal relief shelters for evacuees.
 
 **Scoring Criteria:**
 - **Proximity (40%)**: Haversine distance from citizen GPS location
-- **Zone Safety (30%)**: Live flood risk score of the shelter's enclosing 1 km zone
+- **Zone Safety (30%)**: Demo enclosing 1 km zone flood susceptibility score
 - **Terrain Elevation (15%)**: Real SRTM DEM elevation (higher ground is safer)
 - **Available Capacity (15%)**: Spare bed capacity ($C_{\text{avail}} = \text{Capacity} - \text{Occupancy}$)
 
@@ -186,7 +186,7 @@ Multi-criteria ranking engine recommending optimal relief shelters for evacuees.
 ---
 
 ### `GET /sos/triage`
-Authority Command Dashboard endpoint: returns the active rescue triage queue sorted by life-safety urgency score.
+Authority Command Dashboard endpoint: returns the active rescue triage queue sorted by hand-authored demo urgency scores.
 - **Urgency Formula**:
   $$\text{Urgency} = \text{Base}(\text{Water Depth}) + \text{Vulnerabilities} + \text{Zone Flood Risk} + \text{Temporal Escalation}$$
   - Water depths: `Submerged` (90), `Chest` (75), `Waist` (50), `Knee` (30), `Ankle` (15)

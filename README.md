@@ -101,7 +101,7 @@ All **52/52 tests** execute in under 10 seconds.
 | `GET` | `/shelters/recommend` | Multi-criteria ranking of nearest & safest emergency shelters |
 | `POST` | `/api/verify/{type}/{id}` | Authority verification workflow logging physical facility confirmation |
 | `POST` | `/api/unverify/{type}/{id}` | Authority revocation workflow resetting facility to unverified |
-| `GET` | `/api/verification/summary` | Real-time counts of verified, stale, and unverified facilities |
+| `GET` | `/api/verification/summary` | Read-time counts of verified, stale, and unverified facilities |
 | `POST` | `/sos` | Submits emergency rescue request with hand-authored demo urgency scoring |
 | `GET` | `/sos/triage` | Priority rescue queue for emergency responders with hand-authored demo values |
 | `PATCH` | `/sos/{id}/status` | Dispatches rescue unit, sets ETA, and updates operational lifecycle |

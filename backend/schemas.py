@@ -72,8 +72,8 @@ class ZoneFeatureProperties(BaseModel):
     rain_30d_mm: float
     risk_score: float
     risk_level: str
-    reliability_label: Optional[str] = Field(default="Moderate", description="Reliability tier: High, Moderate, Low, Not available")
-    reliability_basis: Optional[str] = Field(default="district", description="Basis for reliability rating")
+    reliability_label: Optional[str] = Field(default="Not available", description="Reliability tier: High, Moderate, Low, Not available")
+    reliability_basis: Optional[str] = Field(default="none", description="Basis for reliability rating")
     percentile_rank: Optional[float] = Field(default=None, description="Percentile rank within district")
     centroid_lat: float
     centroid_lon: float
