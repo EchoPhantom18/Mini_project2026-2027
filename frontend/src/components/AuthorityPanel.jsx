@@ -128,6 +128,7 @@ export default function AuthorityPanel({
   triageData,
   triageLoading,
   onUpdateSOSStatus,
+  zonesGeoJSON,
   shelters = [],
   teams = [],
   presets = [],
@@ -137,6 +138,7 @@ export default function AuthorityPanel({
   simulationResult,
   simulationLoading,
   onPanToLocation,
+  onHighlightFeatures,
   selectedSOSId,
   onSelectSOS
 }) {
@@ -468,7 +470,13 @@ export default function AuthorityPanel({
       )}
 
       {/* Tab Content Container */}
-      <div className="flex-1 min-w-0 max-w-full overflow-y-auto overflow-x-hidden p-2 sm:p-3 space-y-2">
+      <div
+        className={`flex-1 min-w-0 max-w-full min-h-0 ${
+          activeTab === 'assistant'
+            ? 'overflow-hidden p-2.5 flex flex-col'
+            : 'overflow-y-auto overflow-x-hidden p-2 sm:p-3 space-y-2'
+        }`}
+      >
         {/* ================= TAB 1: SOS QUEUE ================= */}
         {activeTab === 'queue' && (
           <div className="space-y-2 min-w-0 max-w-full">
@@ -1229,7 +1237,11 @@ export default function AuthorityPanel({
         {activeTab === 'assistant' && (
           <AIAssistantPanel
             activeScenario={activeScenario}
+            zonesGeoJSON={zonesGeoJSON}
+            triageData={triageData}
+            shelters={localShelters}
             onPanToLocation={onPanToLocation}
+            onHighlightFeatures={onHighlightFeatures}
           />
         )}
       </div>

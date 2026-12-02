@@ -575,6 +575,7 @@ export default function App() {
   };
 
   const [selectedSOSId, setSelectedSOSId] = useState(null);
+  const [aiHighlights, setAiHighlights] = useState(null);
 
   const handleSelectSOS = (sosId) => {
     setSelectedSOSId(sosId);
@@ -594,6 +595,7 @@ export default function App() {
   const handleSwitchTab = (tab) => {
     setActiveTab(tab);
     setSelectedSOSId(null);
+    setAiHighlights(null);
     if (tab === 'authority') {
       setUserLocation(null);
       setRouteData(null);
@@ -690,6 +692,7 @@ export default function App() {
               triageData={triageData}
               triageLoading={triageLoading}
               onUpdateSOSStatus={handleUpdateSOSStatus}
+              zonesGeoJSON={zonesGeoJSON}
               shelters={shelters}
               teams={teams}
               presets={simulationPresets}
@@ -699,6 +702,7 @@ export default function App() {
               simulationResult={simulationResult}
               simulationLoading={simulationLoading}
               onPanToLocation={handlePanToLocation}
+              onHighlightFeatures={setAiHighlights}
               selectedSOSId={selectedSOSId}
               onSelectSOS={handleSelectSOS}
             />
@@ -730,6 +734,7 @@ export default function App() {
             selectedSOSId={selectedSOSId}
             onSelectSOS={handleSelectSOS}
             onSetRouteEnd={handleSetRouteEnd}
+            aiHighlights={aiHighlights}
           />
 
           {/* Zone Inspector Modal: Authority Mode Only */}

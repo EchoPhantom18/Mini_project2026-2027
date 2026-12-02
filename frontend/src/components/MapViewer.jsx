@@ -379,6 +379,57 @@ function AuthorityFitBounds({ sosMarkers, shelterMarkers, enabled }) {
   return null;
 }
 
+function AIHighlightFitBounds({ enabled, aiHighlights, zonesGeoJSON, shelters }) {
+  const map = useMap();
+  const lastKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!enabled || !aiHighlights) {
+      lastKeyRef.current = '';
+      return;
+    }
+    const zoneIds = aiHighlights.zoneIds || [];
+    const shelterNames = (aiHighlights.shelterNames || []).map((n) => n.toLowerCase());
+    if (zoneIds.length === 0 && shelterNames.length === 0) return;
+
+    const key = `${zoneIds.join(',')}|${shelterNames.join(',')}`;
+    if (key === lastKeyRef.current) return;
+    lastKeyRef.current = key;
+
+    const pts = [];
+    const zoneSet = new Set(zoneIds);
+    (zonesGeoJSON?.features || []).forEach((f) => {
+      const p = f.properties;
+      if (p && zoneSet.has(p.zone_id) && isValidKamrupCoord(p.centroid_lat, p.centroid_lon)) {
+        pts.push([p.centroid_lat, p.centroid_lon]);
+      }
+    });
+    const shelterSet = new Set(shelterNames);
+    (shelters || []).forEach((s) => {
+      if (s?.name && shelterSet.has(s.name.toLowerCase()) && isValidKamrupCoord(s.lat, s.lon)) {
+        pts.push([s.lat, s.lon]);
+      }
+    });
+
+    if (pts.length > 0) {
+      const bounds = L.latLngBounds(pts);
+      if (bounds.isValid()) {
+        const reduceMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        map.fitBounds(bounds, {
+          padding: [48, 48],
+          maxZoom: 14,
+          animate: !reduceMotion,
+          duration: reduceMotion ? 0 : 0.35
+        });
+      }
+    }
+  }, [enabled, aiHighlights, zonesGeoJSON, shelters, map]);
+
+  return null;
+}
+
 function CitizenMapClickHandler({ enabled, onMapClick }) {
   useMapEvents({
     click(e) {
@@ -416,16 +467,26 @@ export default React.memo(function MapViewer({
   onSetMapCompareMode,
   onResetScenario,
   selectedSOSId,
-  onSelectSOS
+  onSelectSOS,
+  aiHighlights = null
 }) {
   const defaultCenter = [26.15, 91.75];
   const geoJsonRef = useRef(null);
   const isCitizen = viewMode === 'citizen';
   const [isLegendExpanded, setIsLegendExpanded] = useState(false);
 
+  const highlightedZoneSet = useMemo(
+    () => new Set(aiHighlights?.zoneIds || []),
+    [aiHighlights]
+  );
+  const highlightedShelterSet = useMemo(
+    () => new Set((aiHighlights?.shelterNames || []).map((n) => n.toLowerCase())),
+    [aiHighlights]
+  );
+
   const zonesKey = useMemo(
-    () => JSON.stringify(zonesGeoJSON?.summary || {}),
-    [zonesGeoJSON?.summary]
+    () => JSON.stringify(zonesGeoJSON?.summary || {}) + '|' + (aiHighlights?.zoneIds || []).join(','),
+    [zonesGeoJSON?.summary, aiHighlights]
   );
 
   // Filter invalid/out-of-region coordinates for Authority & Citizen markers cleanly
@@ -601,9 +662,10 @@ export default React.memo(function MapViewer({
     return { selectedSOSMarker: selectedItem, sosClusters: clusters };
   }, [isCitizen, validSOSRequests, selectedSOSId]);
 
-  // Style function for 1 km grid zones (Authority view only): NO grid lines (outline on hover only)
+  // Style function for 1 km grid zones (Authority view only): NO grid lines (outline on hover or AI highlight)
   const styleZone = (feature) => {
     const risk = feature.properties.risk_score || 0;
+    const isAiHighlighted = highlightedZoneSet.has(feature.properties.zone_id);
     let fillColor = '#10b981';
     let fillOpacity = 0.22;
 
@@ -616,6 +678,17 @@ export default React.memo(function MapViewer({
     } else if (risk >= 25) {
       fillColor = '#f59e0b';
       fillOpacity = 0.28;
+    }
+
+    if (isAiHighlighted) {
+      return {
+        fillColor,
+        stroke: true,
+        color: '#1D4ED8',
+        weight: 3,
+        opacity: 1,
+        fillOpacity: Math.max(fillOpacity, 0.55)
+      };
     }
 
     return {
@@ -743,6 +816,14 @@ export default React.memo(function MapViewer({
           enabled={!isCitizen}
         />
 
+        {/* Fit to AI result highlights when user clicks Show on map */}
+        <AIHighlightFitBounds
+          enabled={!isCitizen}
+          aiHighlights={aiHighlights}
+          zonesGeoJSON={zonesGeoJSON}
+          shelters={validShelters}
+        />
+
         {/* Citizen tap-on-map handler */}
         <CitizenMapClickHandler enabled={isCitizen} onMapClick={onMapSelectLocation} />
 
@@ -867,6 +948,7 @@ export default React.memo(function MapViewer({
           const hasCitizenLocation = Boolean(isCitizen && userLocation);
           const isNearest = Boolean(hasCitizenLocation && shelter.id === nearestShelterId);
           const isSelectedCitizenShelter = Boolean(hasCitizenLocation && shelter.id === activeCitizenShelterId);
+          const isAiHighlightedShelter = Boolean(!isCitizen && shelter.name && highlightedShelterSet.has(shelter.name.toLowerCase()));
           const vTok = getVerificationToken(shelter.data_status);
 
           // Keep permanent label inward from map edges
@@ -889,8 +971,20 @@ export default React.memo(function MapViewer({
             <Marker
               key={`shelter-${shelter.id}`}
               position={[shelter.lat, shelter.lon]}
-              icon={createShelterIcon(isSelectedCitizenShelter || isNearest)}
+              icon={createShelterIcon(isSelectedCitizenShelter || isNearest || isAiHighlightedShelter)}
+              zIndexOffset={isAiHighlightedShelter ? 900 : 400}
             >
+              {isAiHighlightedShelter && (
+                <Tooltip
+                  key={`ai-shelter-${shelter.id}`}
+                  permanent
+                  direction="top"
+                  offset={[0, -22]}
+                  className="citizen-shelter-tooltip bg-surface text-ink border border-brand rounded-control px-2 py-0.5 text-xs font-semibold"
+                >
+                  <span>{shelter.name}</span>
+                </Tooltip>
+              )}
               {isCitizen && isSelectedCitizenShelter && (
                 <Tooltip
                   key={`perm-${shelter.id}`}

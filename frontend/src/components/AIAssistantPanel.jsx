@@ -1,57 +1,501 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles,
-  Bot,
   Send,
   Loader2,
   AlertTriangle,
   ShieldCheck,
   CheckCircle2,
-  Layers,
   ChevronDown,
   ChevronUp,
-  FileText,
-  Clock,
-  Cpu,
-  CloudRain,
-  MessageSquareWarning,
   Copy,
   Check,
+  MapPin,
+  RotateCcw,
   UserCheck
 } from 'lucide-react';
-import { queryMultiAgent, logAlertReview } from '../api';
-import { PROVENANCE_BADGE, getVerificationToken } from '../tokens/statusTokens';
+import {
+  queryMultiAgent,
+  logAlertReview,
+  fetchVerificationSummary,
+  fetchModelMetrics
+} from '../api';
+import { PROVENANCE_BADGE } from '../tokens/statusTokens';
 
-const QUICK_QUESTIONS = [
-  "Run Heavy Monsoon Surge for Kamrup Metropolitan and summarise the impact.",
-  "Draft an SMS alert for the highest-risk zone in English.",
-  "Analyse high-risk zones in Kamrup Metropolitan and prepare an evacuation planning report.",
-  "Evaluate shelter capacities and safest routes from Jalukbari."
-];
+const CHIP_LIMIT = 3;
+const TABLE_ROW_LIMIT = 5;
+const PROSE_SENTENCE_LIMIT = 2;
+const COPY_RESET_MS = 2000;
+const MIN_REVIEWER_CHARS = 2;
+const AUC_DECIMALS = 2;
 
-export default function AIAssistantPanel({ activeScenario }) {
+/**
+ * Normalizes backend text for authority wording guardrails:
+ * - routes described as "lower modelled risk" rather than "safe" / "safest"
+ * - removes "real-time" and "live" phrasing
+ */
+function normalizeAuthorityText(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/\*\*/g, '')
+    .replace(/\bsafest\s+(?:evacuation\s+)?route(s)?\b/gi, 'lower modelled risk route$1')
+    .replace(/\bsafe\s+(?:evacuation\s+)?route(s)?\b/gi, 'lower modelled risk route$1')
+    .replace(/\bsafest\s+(?:corridor|path)(s)?\b/gi, 'lower modelled risk corridor$1')
+    .replace(/\bsafe\s+(?:corridor|path)(s)?\b/gi, 'lower modelled risk corridor$1')
+    .replace(/\bsafe\s+routes\b/gi, 'lower modelled risk routes')
+    .replace(/\bsafe\s+route\b/gi, 'lower modelled risk route')
+    .replace(/\bsafest\b/gi, 'lower modelled risk')
+    .replace(/\breal-time\b/gi, 'current')
+    .replace(/\blive\b/gi, 'current')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function takeSentences(text, limit = PROSE_SENTENCE_LIMIT) {
+  const clean = normalizeAuthorityText(text);
+  if (!clean) return '';
+  const parts = clean.match(/[^.!?]+[.!?]+/g);
+  if (!parts || parts.length === 0) return clean;
+  return parts.slice(0, limit).join(' ').trim();
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strips any reference to an unverified shelter from English-only alert draft text.
+ */
+function sanitizeAlertDraftText(text, nearestShelter) {
+  const clean = normalizeAuthorityText(text);
+  if (!clean) return '';
+  const dataStatus = (nearestShelter?.data_status || 'unverified').toLowerCase();
+  if (dataStatus === 'verified') return clean;
+
+  const shelterName = nearestShelter?.name;
+  let redacted = clean
+    .replace(/Proceed\s+to\s+[^.]+?\(\s*unverified\s*\)\.?/gi, 'Await verified shelter guidance from DDMA.')
+    .replace(/Nearest\s+shelter:\s+[^.]+?\./gi, 'No verified shelter on record.')
+    .replace(/\(\s*unverified[^)]*\)/gi, '');
+
+  if (shelterName) {
+    const nameRe = new RegExp(escapeRegExp(shelterName), 'gi');
+    redacted = redacted.replace(nameRe, 'a verified DDMA shelter');
+  }
+  return redacted
+    .replace(/\s+/g, ' ')
+    .replace(/(^\s*|[.!?]\s+)([a-z])/g, (_, p, c) => p + c.toUpperCase())
+    .trim();
+}
+
+function findKamrupFold(modelMetrics) {
+  const folds = modelMetrics?.metrics?.fold_details || [];
+  return folds.find((f) =>
+    (f.held_out_districts || []).some((d) => d.toLowerCase().includes('kamrup'))
+  ) || null;
+}
+
+function buildResultCardView(report, verificationSummary) {
+  if (!report) return null;
+
+  const risk = report.risk_analysis;
+  const evac = report.evacuation_plan;
+  const scen = report.scenario_analysis;
+  const alert = report.alert_drafts;
+
+  const isScenarioSingle = Boolean(scen && scen.mode !== 'list');
+  const isScenarioList = Boolean(scen && scen.mode === 'list');
+  const isRouteFocus = Boolean(evac?.corridor_evaluation && /\b(route|corridor|shelter)/i.test(report.query || ''));
+  const riskMetrics = risk?.risk_metrics || risk?.risk_breakdown || null;
+  const riskHighCritTotal =
+    risk?.high_or_critical_total ??
+    (riskMetrics
+      ? Number(riskMetrics.critical_count ?? 0) + Number(riskMetrics.high_count ?? 0)
+      : null);
+
+  const verTotal = verificationSummary?.total ?? evac?.shelter_audit?.total_shelters ?? null;
+  const verCount =
+    verificationSummary?.verified ??
+    evac?.shelter_audit?.verification_counts?.verified ??
+    null;
+
+  // 1. Headline metric + source chip
+  let headlineValue = report.status || 'completed';
+  let headlineLabel = 'Coordinator result';
+  let sourceKind = 'model';
+
+  if (isScenarioSingle) {
+    headlineValue = String(scen.simulated_high_or_critical_count ?? 'n/a');
+    headlineLabel = `High or critical zones (${scen.scenario_label || 'simulated'})`;
+    sourceKind = 'simulated';
+  } else if (isScenarioList) {
+    headlineValue = String(scen.presets?.length ?? 'n/a');
+    headlineLabel = 'Scenario presets evaluated';
+    sourceKind = 'simulated';
+  } else if (alert?.context) {
+    headlineValue = String(alert.context.risk_score ?? 'n/a');
+    headlineLabel = `${alert.context.zone_id || report.district} susceptibility score`;
+    sourceKind = alert.context.scenario_used ? 'simulated' : 'model';
+  } else if (evac?.corridor_evaluation?.safe_route?.distance_km != null && (!risk || isRouteFocus)) {
+    headlineValue = `${evac.corridor_evaluation.safe_route.distance_km} km`;
+    headlineLabel = 'Lower modelled risk route';
+    sourceKind = 'demo';
+  } else if (risk) {
+    headlineValue = String(riskHighCritTotal ?? 'n/a');
+    headlineLabel = risk.total_zones
+      ? `High or critical of ${risk.total_zones} zones`
+      : 'High or critical zones';
+    sourceKind = risk.rainfall_scenario?.is_simulated ? 'simulated' : 'model';
+  } else if (evac?.shelter_audit) {
+    headlineValue = String(evac.shelter_audit.available_beds ?? 'n/a');
+    headlineLabel = 'Demo beds across listed shelters';
+    sourceKind = 'demo';
+  }
+
+  // 2. Metric chips (max 3)
+  const chips = [];
+  if (isScenarioSingle) {
+    const delta = scen.high_risk_zone_delta;
+    if (delta != null) {
+      chips.push({ label: 'High/Crit shift', value: delta >= 0 ? `+${delta}` : String(delta) });
+    }
+    if (scen.mean_risk_score_change != null) {
+      chips.push({
+        label: 'Mean shift',
+        value: scen.mean_risk_score_change >= 0 ? `+${scen.mean_risk_score_change}` : String(scen.mean_risk_score_change)
+      });
+    }
+    if (scen.all_elevated_risk_shelters) {
+      chips.push({ label: 'Elevated shelters', value: String(scen.all_elevated_risk_shelters.length) });
+    }
+  } else if (evac && (!risk || isRouteFocus) && !alert) {
+    const comp = evac.corridor_evaluation;
+    if (comp?.safety_delta?.risk_reduction_pct != null) {
+      chips.push({ label: 'Risk reduction', value: `${comp.safety_delta.risk_reduction_pct}%` });
+    }
+    if (comp?.safety_delta?.distance_overhead_km != null) {
+      chips.push({ label: 'Distance diff', value: `+${comp.safety_delta.distance_overhead_km} km` });
+    }
+    if (verCount != null && verTotal != null) {
+      chips.push({ label: 'Verified shelters', value: `${verCount}/${verTotal}` });
+    }
+  } else if (risk) {
+    if (riskMetrics?.critical_count != null) {
+      chips.push({ label: 'Critical', value: String(riskMetrics.critical_count) });
+    }
+    if (riskMetrics?.high_count != null) {
+      chips.push({ label: 'High', value: String(riskMetrics.high_count) });
+    }
+    if (evac?.corridor_evaluation?.safe_route?.distance_km != null) {
+      chips.push({ label: 'Route', value: `${evac.corridor_evaluation.safe_route.distance_km} km` });
+    } else if (risk.district_reliability?.fold_context?.fold_auc != null) {
+      chips.push({ label: 'Fold AUC', value: Number(risk.district_reliability.fold_context.fold_auc).toFixed(AUC_DECIMALS) });
+    }
+  } else if (alert) {
+    const primary = alert.drafts?.en || alert.primary_draft || {};
+    chips.push({ label: 'Channel', value: (alert.channel || 'sms').toUpperCase() });
+    if (primary.char_count != null) {
+      chips.push({ label: 'Length', value: `${primary.char_count} chars` });
+    }
+    if (alert.zone_id) {
+      chips.push({ label: 'Zone', value: alert.zone_id });
+    }
+  }
+
+  // 3. Structured Table (max 5 rows, 3 cols)
+  let tableHeaders = [];
+  let tableRows = [];
+
+  if (isScenarioSingle && scen.top_changed_zones?.length > 0) {
+    tableHeaders = ['Zone', 'Base → Sim', 'Shift'];
+    tableRows = scen.top_changed_zones.slice(0, TABLE_ROW_LIMIT).map((z) => [
+      z.zone_id,
+      `${z.baseline_score} → ${z.simulated_score}`,
+      z.score_delta >= 0 ? `+${z.score_delta}` : String(z.score_delta)
+    ]);
+  } else if (isScenarioList && scen.presets?.length > 0) {
+    tableHeaders = ['Preset', 'Rainfall (mm)', 'Severity'];
+    tableRows = scen.presets.slice(0, TABLE_ROW_LIMIT).map((p) => {
+      const r = p.assumed_rainfall_mm || p;
+      return [
+        normalizeAuthorityText(p.label || p.name),
+        `${r.rain_7d_mm ?? r.rain_7d}/${r.rain_15d_mm ?? r.rain_15d}/${r.rain_30d_mm ?? r.rain_30d}`,
+        p.severity || 'Demo'
+      ];
+    });
+  } else if (evac?.corridor_evaluation && (!risk || isRouteFocus) && !alert) {
+    const comp = evac.corridor_evaluation;
+    tableHeaders = ['Corridor / Shelter', 'Distance / Beds', 'Avg risk / Status'];
+    if (comp.safe_route) {
+      tableRows.push([
+        'Lower modelled risk',
+        `${comp.safe_route.distance_km} km`,
+        `${comp.safe_route.avg_risk ?? 'n/a'} avg`
+      ]);
+    }
+    if (comp.shortest_route) {
+      tableRows.push([
+        'Shortest road path',
+        `${comp.shortest_route.distance_km} km`,
+        `${comp.shortest_route.avg_risk ?? 'n/a'} avg`
+      ]);
+    }
+    const sample = evac.shelter_audit?.shelters_sample || [];
+    sample.slice(0, Math.max(0, TABLE_ROW_LIMIT - tableRows.length)).forEach((s) => {
+      tableRows.push([
+        s.name,
+        `${s.available_beds} demo beds`,
+        s.data_status || 'unverified'
+      ]);
+    });
+  } else if (risk?.top_hotspots?.length > 0) {
+    tableHeaders = ['Zone', 'Score', 'Level'];
+    tableRows = risk.top_hotspots.slice(0, TABLE_ROW_LIMIT).map((z) => [
+      z.zone_id,
+      String(z.risk_score),
+      z.risk_level === 'Safe' ? 'Low' : z.risk_level
+    ]);
+  } else if (alert?.context) {
+    const sh = alert.context.nearest_shelter || {};
+    const shVerified = (sh.data_status || '').toLowerCase() === 'verified';
+    tableHeaders = ['Field', 'Value', 'Status'];
+    tableRows = [
+      ['Target zone', alert.zone_id || 'n/a', alert.context.risk_level || 'n/a'],
+      ['Susceptibility', String(alert.context.risk_score ?? 'n/a'), alert.context.reliability_label || 'n/a'],
+      ['Shelter ref', shVerified ? sh.name : 'Omitted (unverified)', sh.data_status || 'unverified']
+    ];
+  } else if (report.recommended_actions?.length > 0) {
+    tableHeaders = ['Action', 'Priority', 'Review'];
+    tableRows = report.recommended_actions.slice(0, TABLE_ROW_LIMIT).map((a) => [
+      normalizeAuthorityText(a.action),
+      a.priority,
+      a.requires_human_signoff ? 'Sign-off' : 'Optional'
+    ]);
+  }
+
+  // 4. Mappable highlights (zones + verified/audit shelters from result)
+  const zoneIds = new Set();
+  const shelterNames = new Set();
+
+  (risk?.top_hotspots || []).forEach((z) => z.zone_id && zoneIds.add(z.zone_id));
+  (scen?.top_changed_zones || []).forEach((z) => z.zone_id && zoneIds.add(z.zone_id));
+  if (alert?.zone_id) zoneIds.add(alert.zone_id);
+
+  if (evac?.corridor_evaluation?.destination_shelter) {
+    shelterNames.add(evac.corridor_evaluation.destination_shelter);
+  }
+  (evac?.shelter_audit?.shelters_sample || []).slice(0, TABLE_ROW_LIMIT).forEach((s) => {
+    if (s.name) shelterNames.add(s.name);
+  });
+  (scen?.all_elevated_risk_shelters || []).forEach((s) => s.name && shelterNames.add(s.name));
+  if (alert?.context?.nearest_shelter?.data_status === 'verified' && alert.context.nearest_shelter.name) {
+    shelterNames.add(alert.context.nearest_shelter.name);
+  }
+
+  // 5. Max 2 sentences of normalized prose (also omit unverified shelter name if alert draft ran)
+  const rawProse = alert?.context?.nearest_shelter
+    ? sanitizeAlertDraftText(report.summary, alert.context.nearest_shelter)
+    : report.summary;
+  const prose = takeSentences(rawProse, PROSE_SENTENCE_LIMIT);
+
+  return {
+    headlineValue,
+    headlineLabel,
+    sourceKind,
+    chips: chips.slice(0, CHIP_LIMIT),
+    prose,
+    tableHeaders,
+    tableRows: tableRows.slice(0, TABLE_ROW_LIMIT),
+    zoneIds: Array.from(zoneIds),
+    shelterNames: Array.from(shelterNames),
+    traceText: (report.agents_invoked || []).length > 0
+      ? `Trace: ${report.agents_invoked.join(' → ')}`
+      : 'Trace: Coordinator'
+  };
+}
+
+export default function AIAssistantPanel({
+  activeScenario,
+  zonesGeoJSON,
+  triageData,
+  shelters = [],
+  onHighlightFeatures
+}) {
   const [query, setQuery] = useState('');
+  const [lastSubmittedQuery, setLastSubmittedQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
+  const [showDetails, setShowDetails] = useState(false);
   const [showTraces, setShowTraces] = useState(false);
   const [approvedActions, setApprovedActions] = useState(new Set());
-  const [alertLangTab, setAlertLangTab] = useState('en');
-  const [copiedLang, setCopiedLang] = useState(null);
+  const [copiedDraft, setCopiedDraft] = useState(false);
   const [reviewerName, setReviewerName] = useState('');
   const [reviewLogging, setReviewLogging] = useState(false);
   const [reviewReceipt, setReviewReceipt] = useState(null);
   const [reviewError, setReviewError] = useState('');
 
+  // Context telemetry read strictly from backend endpoints
+  const [verificationSummary, setVerificationSummary] = useState(null);
+  const [modelMetrics, setModelMetrics] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchModelMetrics()
+      .then((res) => {
+        if (active) setModelMetrics(res);
+      })
+      .catch(() => {
+        if (active) setModelMetrics(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchVerificationSummary('shelter', 'Kamrup Metropolitan')
+      .then((res) => {
+        if (active) setVerificationSummary(res);
+      })
+      .catch(() => {
+        if (active) setVerificationSummary(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shelters]);
+
+  // Derived backend-only context values (never fallback to fake placeholder numbers)
+  const highRiskCount = useMemo(() => {
+    const rb = zonesGeoJSON?.summary?.risk_breakdown;
+    if (!rb) return null;
+    if (rb.High == null && rb.Critical == null) return null;
+    return Number(rb.High ?? 0) + Number(rb.Critical ?? 0);
+  }, [zonesGeoJSON]);
+
+  const topRiskZoneId = useMemo(() => {
+    const features = zonesGeoJSON?.features;
+    if (!Array.isArray(features) || features.length === 0) return null;
+    let best = null;
+    for (const f of features) {
+      const p = f?.properties;
+      if (p && p.risk_score != null && (!best || p.risk_score > best.risk_score)) {
+        best = p;
+      }
+    }
+    return best?.zone_id || null;
+  }, [zonesGeoJSON]);
+
+  const pendingSosCount = triageData?.summary?.pending_requests ?? null;
+  const kamrupFold = useMemo(() => findKamrupFold(modelMetrics), [modelMetrics]);
+  const globalAuc = modelMetrics?.metrics?.roc_auc ?? null;
+  const foldAuc = kamrupFold?.roc_auc ?? null;
+
+  const shelterDot = useMemo(() => {
+    if (!verificationSummary) {
+      return { colorClass: 'bg-line', tip: 'Verification status unavailable' };
+    }
+    const v = verificationSummary.verified;
+    const st = verificationSummary.stale;
+    const un = verificationSummary.unverified;
+    const tot = verificationSummary.total;
+    if (tot && v === tot) {
+      return { colorClass: 'bg-safe', tip: `Verified (${v}/${tot} shelters confirmed)` };
+    }
+    if (st && un === 0) {
+      return { colorClass: 'bg-moderate', tip: `Stale (${st} over threshold, ${v} verified)` };
+    }
+    return {
+      colorClass: 'bg-ink-muted',
+      tip: `Unverified (${v} verified, ${st} stale, ${un} unverified)`
+    };
+  }, [verificationSummary]);
+
+  const contextItems = useMemo(() => {
+    const shelterValue =
+      verificationSummary && verificationSummary.verified != null && verificationSummary.total != null
+        ? `${verificationSummary.verified}/${verificationSummary.total}`
+        : 'n/a';
+
+    const aucValue =
+      globalAuc != null && foldAuc != null
+        ? `${Number(globalAuc).toFixed(AUC_DECIMALS)} / F${kamrupFold.fold} ${Number(foldAuc).toFixed(AUC_DECIMALS)}`
+        : 'n/a';
+
+    return [
+      {
+        label: 'High-risk zones',
+        value: highRiskCount != null ? String(highRiskCount) : 'n/a',
+        dotClass: 'bg-brand',
+        tooltip: 'Modelled susceptibility tier (High and Critical zones)'
+      },
+      {
+        label: 'Shelters verified',
+        value: shelterValue,
+        dotClass: shelterDot.colorClass,
+        tooltip: shelterDot.tip
+      },
+      {
+        label: 'SOS pending',
+        value: pendingSosCount != null ? String(pendingSosCount) : 'n/a',
+        dotClass: 'bg-[#F59E0B]',
+        tooltip: 'Demo SOS triage queue (hand-authored)'
+      },
+      {
+        label: 'Model AUC',
+        value: aucValue,
+        dotClass: 'bg-brand',
+        tooltip: 'Model validation: Global GroupKFold AUC and held-out Kamrup fold AUC'
+      }
+    ];
+  }, [highRiskCount, verificationSummary, shelterDot, pendingSosCount, globalAuc, foldAuc, kamrupFold]);
+
+  const actionTiles = useMemo(
+    () => [
+      {
+        id: 'briefing',
+        label: 'Briefing',
+        hint: highRiskCount != null ? `${highRiskCount} high-risk zones` : '',
+        query: 'Analyse high-risk zones in Kamrup Metropolitan and prepare an evacuation planning report.'
+      },
+      {
+        id: 'whatif',
+        label: 'What-if',
+        hint: activeScenario?.isSimulated
+          ? (activeScenario.name || '').replace(/\(demo\)/i, '').trim()
+          : activeScenario?.name
+          ? 'Baseline rainfall'
+          : '',
+        query: 'Run Heavy Monsoon Surge for Kamrup Metropolitan and summarise the impact.'
+      },
+      {
+        id: 'alert',
+        label: 'Alert draft',
+        hint: topRiskZoneId ? `Top zone: ${topRiskZoneId}` : '',
+        query: 'Draft an SMS alert for the highest-risk zone in English.'
+      },
+      {
+        id: 'route',
+        label: 'Route check',
+        hint: shelters.length ? `${shelters.length} shelters listed` : '',
+        query: 'Evaluate shelter capacities and lower modelled risk routes from Jalukbari.'
+      }
+    ],
+    [highRiskCount, activeScenario, topRiskZoneId, shelters]
+  );
+
   const handleRunQuery = async (queryText) => {
-    const text = queryText || query;
-    if (!text.trim() || loading) return;
+    const text = (queryText ?? query).trim();
+    if (!text || loading) return;
 
     setLoading(true);
     setError('');
+    setLastSubmittedQuery(text);
     setReviewReceipt(null);
     setReviewError('');
-    setAlertLangTab('en');
+    setShowDetails(false);
+    setShowTraces(false);
 
     try {
       const res = await queryMultiAgent(
@@ -63,47 +507,78 @@ export default function AIAssistantPanel({ activeScenario }) {
         activeScenario?.isSimulated
       );
       setReport(res);
-      setQuery(text);
+      setQuery('');
     } catch (err) {
-      setError(err.message || 'Multi-agent request failed. Please verify the backend is running and try again.');
+      setError(err.message || 'Assistant request failed. Verify the backend server and retry.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCopyDraft = async (textToCopy, lang) => {
-    if (!textToCopy) return;
+  const handleClear = () => {
+    setReport(null);
+    setError('');
+    setShowDetails(false);
+    setShowTraces(false);
+    if (onHighlightFeatures) onHighlightFeatures(null);
+  };
+
+  const cardView = useMemo(
+    () => buildResultCardView(report, verificationSummary),
+    [report, verificationSummary]
+  );
+
+  const englishAlert = useMemo(() => {
+    const ad = report?.alert_drafts;
+    if (!ad) return null;
+    const rawDraft = ad.drafts?.en || ad.primary_draft || {};
+    const nearestShelter = ad.context?.nearest_shelter || {};
+    const shelterVerified = (nearestShelter.data_status || '').toLowerCase() === 'verified';
+    const text = sanitizeAlertDraftText(
+      rawDraft.message_text || rawDraft.full_text || '',
+      nearestShelter
+    );
+    return {
+      zoneId: ad.zone_id,
+      district: ad.district,
+      channel: ad.channel,
+      text,
+      rawStatus: rawDraft.status,
+      shelterVerified,
+      hasWarnings: Boolean(ad.reviewer_warnings?.length)
+    };
+  }, [report]);
+
+  const handleCopyDraft = async () => {
+    if (!englishAlert?.text) return;
     try {
-      await navigator.clipboard.writeText(textToCopy);
-      setCopiedLang(lang);
-      setTimeout(() => setCopiedLang(null), 2000);
+      await navigator.clipboard.writeText(englishAlert.text);
     } catch {
-      setCopiedLang(lang);
-      setTimeout(() => setCopiedLang(null), 2000);
+      // Clipboard API unavailable in restricted contexts
     }
+    setCopiedDraft(true);
+    setTimeout(() => setCopiedDraft(false), COPY_RESET_MS);
   };
 
   const handleLogAlertReview = async (e) => {
     e.preventDefault();
-    if (!reviewerName.trim() || !report?.alert_drafts) return;
-    const activeDraft = report.alert_drafts.drafts?.[alertLangTab] || report.alert_drafts.primary_draft;
-    if (!activeDraft) return;
+    if (reviewerName.trim().length < MIN_REVIEWER_CHARS || !englishAlert) return;
 
     setReviewLogging(true);
     setReviewError('');
     try {
       const receipt = await logAlertReview({
         reviewer_name: reviewerName.trim(),
-        channel: report.alert_drafts.channel || 'sms',
-        language: alertLangTab,
-        zone_id: report.alert_drafts.zone_id,
-        district: report.alert_drafts.district || 'Kamrup Metropolitan',
-        draft_excerpt: activeDraft.message_text || 'Draft reviewed',
-        note: 'Reviewed in Emergency AI Assistant copy-only panel'
+        channel: englishAlert.channel || 'sms',
+        language: 'en',
+        zone_id: englishAlert.zoneId,
+        district: englishAlert.district || 'Kamrup Metropolitan',
+        draft_excerpt: englishAlert.text || 'Draft reviewed',
+        note: 'Reviewed in Authority AI Assistant copy-only panel'
       });
       setReviewReceipt(receipt);
     } catch (err) {
-      setReviewError(err.message || 'Could not log review. Verify officer name and try again.');
+      setReviewError(err.message || 'Could not record review.');
     } finally {
       setReviewLogging(false);
     }
@@ -118,686 +593,438 @@ export default function AIAssistantPanel({ activeScenario }) {
     });
   };
 
-  const agentTags = [
-    'Coordinator',
-    'Risk analyst (SHAP)',
-    'Shelter & route planner',
-    'Scenario / what-if',
-    'Alert drafter (copy-only)'
-  ];
+  const hasMapTargets = Boolean(
+    cardView && (cardView.zoneIds.length || cardView.shelterNames.length)
+  );
+
+  const sourceChipClass =
+    cardView?.sourceKind === 'simulated'
+      ? PROVENANCE_BADGE.simulated
+      : cardView?.sourceKind === 'demo'
+      ? PROVENANCE_BADGE.demo
+      : 'bg-brand-soft text-brand border border-brand-border';
+
+  const sourceChipLabel =
+    cardView?.sourceKind === 'simulated'
+      ? 'Simulated'
+      : cardView?.sourceKind === 'demo'
+      ? 'Demo data'
+      : 'Modelled';
 
   return (
-    <div className="space-y-4 text-sm font-sans text-ink">
-      {/* Header Card */}
-      <div className="bg-canvas border border-line rounded-panel p-3.5 space-y-2.5">
+    <div className="h-full min-h-0 flex flex-col justify-between gap-2 text-xs font-sans text-ink">
+      {/* Header + Backend Context Strip (Fixed Top) */}
+      <div className="shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-control bg-brand text-white flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-bold text-ink text-sm truncate">Emergency AI assistant</h3>
-              <p className="text-xs text-ink-muted truncate">LangGraph multi-agent orchestration</p>
-            </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="font-bold text-sm text-ink truncate">Kamrup Metropolitan</h3>
+            <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
+              Demo
+            </span>
           </div>
-          <span className={`px-2 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
-            Demo data
-          </span>
+          {report && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="text-xs font-semibold text-brand hover:text-brand-hover underline shrink-0"
+            >
+              Reset
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs text-ink-muted flex-wrap pt-2 border-t border-line">
-          <span className="flex items-center gap-1 font-semibold text-ink">
-            <Cpu className="w-3.5 h-3.5 text-brand" />
-            <span>5 agents:</span>
-          </span>
-          {agentTags.map((label) => (
-            <span key={label} className="bg-surface px-2 py-0.5 rounded-control border border-line text-ink text-xs font-medium">
-              {label}
-            </span>
+        <div className="grid grid-cols-2 gap-1.5 bg-canvas border border-line rounded-panel p-2">
+          {contextItems.map((item) => (
+            <div key={item.label} className="min-w-0 flex items-center justify-between gap-1.5 px-1">
+              <span
+                className="flex items-center gap-1.5 text-[11px] text-ink-muted truncate"
+                title={item.tooltip}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${item.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{item.label}</span>
+              </span>
+              <span className="font-semibold text-xs text-ink tabular-nums shrink-0">
+                {item.value}
+              </span>
+            </div>
           ))}
         </div>
       </div>
 
-      {/* Query Input Box */}
+      {/* Main Middle Area (Fits without scrolling in empty state; scrolls only for long results) */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-0.5 space-y-2.5">
+        {/* Compact Action Switcher Strip when a report is visible */}
+        {report && !loading && (
+          <div className="grid grid-cols-4 gap-1">
+            {actionTiles.map((tile) => (
+              <button
+                key={tile.id}
+                type="button"
+                onClick={() => handleRunQuery(tile.query)}
+                disabled={loading}
+                className="px-1.5 py-1.5 rounded-control border border-line bg-canvas hover:bg-brand-soft hover:border-brand-border text-[11px] font-semibold text-ink text-center truncate transition-colors"
+              >
+                {tile.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* EMPTY STATE */}
+        {!loading && !error && !report && (
+          <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-2 gap-2">
+              {actionTiles.map((tile) => (
+                <button
+                  key={tile.id}
+                  type="button"
+                  onClick={() => handleRunQuery(tile.query)}
+                  className="p-3 rounded-panel border border-line bg-surface hover:bg-brand-soft hover:border-brand-border text-left transition-colors flex flex-col justify-between gap-1 min-w-0"
+                >
+                  <span className="font-semibold text-xs text-ink">{tile.label}</span>
+                  {tile.hint ? (
+                    <span className="text-[11px] text-ink-muted truncate w-full">
+                      {tile.hint}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-ink-muted px-0.5">
+              Select a preset task or ask a question below.
+            </p>
+          </div>
+        )}
+
+        {/* LOADING STATE */}
+        {loading && (
+          <div className="p-4 rounded-panel border border-brand-border bg-canvas space-y-2">
+            <div className="flex items-center gap-2 text-ink font-semibold text-xs">
+              <Loader2 className="w-4 h-4 animate-spin text-brand shrink-0" />
+              <span className="truncate">Running analysis…</span>
+            </div>
+            {lastSubmittedQuery && (
+              <p className="text-xs text-ink-muted line-clamp-2">
+                {lastSubmittedQuery}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* ERROR STATE */}
+        {!loading && error && (
+          <div className="p-3.5 rounded-panel bg-emergency-soft border border-emergency-border text-emergency-ink space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-emergency shrink-0 mt-0.5" />
+              <span className="text-xs leading-snug">{error}</span>
+            </div>
+            {lastSubmittedQuery && (
+              <button
+                type="button"
+                onClick={() => handleRunQuery(lastSubmittedQuery)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-surface border border-emergency-border text-emergency-ink text-xs font-semibold hover:bg-canvas transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* RESULT CARD STATE (LLM & deterministic fallback share identical structure) */}
+        {!loading && cardView && (
+          <div className="bg-surface border border-line rounded-panel p-3 space-y-2.5">
+            {/* Headline + Source Chip */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xl font-bold text-ink tabular-nums leading-tight">
+                  {cardView.headlineValue}
+                </div>
+                <div className="text-xs text-ink-muted truncate">{cardView.headlineLabel}</div>
+              </div>
+              <span className={`px-2 py-0.5 rounded-control text-[11px] font-semibold shrink-0 ${sourceChipClass}`}>
+                {sourceChipLabel}
+              </span>
+            </div>
+
+            {/* Metric Chips */}
+            {Boolean(cardView.chips.length) && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {cardView.chips.map((c) => (
+                  <span
+                    key={c.label}
+                    className="px-2 py-0.5 rounded-control bg-canvas border border-line text-[11px] text-ink tabular-nums"
+                  >
+                    <span className="text-ink-muted">{c.label}: </span>
+                    <b className="font-semibold">{c.value}</b>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Concise Prose */}
+            {cardView.prose && (
+              <p className="text-xs text-ink leading-relaxed">
+                {cardView.prose}
+              </p>
+            )}
+
+            {/* Structured Table */}
+            {Boolean(cardView.tableRows.length) && (
+              <div className="border border-line rounded-control overflow-hidden">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead className="bg-canvas border-b border-line text-ink-muted">
+                    <tr>
+                      {cardView.tableHeaders.map((h) => (
+                        <th key={h} className="px-2 py-1 font-semibold truncate">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {cardView.tableRows.map((row, idx) => (
+                      <tr key={idx} className="bg-surface">
+                        {row.map((cell, ci) => {
+                          const isFirstCol = !ci;
+                          return (
+                            <td
+                              key={ci}
+                              className={`px-2 py-1 truncate max-w-[140px] ${
+                                isFirstCol ? 'font-medium text-ink' : 'text-ink-muted tabular-nums'
+                              }`}
+                            >
+                              {cell}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* English-only Copy-Only Alert Draft Sub-block */}
+            {englishAlert && (
+              <div className="p-2.5 rounded-control bg-canvas border border-line space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-control text-[11px] font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]">
+                    Draft - needs human review
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyDraft}
+                    disabled={!englishAlert.text}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-[11px] font-semibold transition-colors"
+                  >
+                    {copiedDraft ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedDraft ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                <p className="text-xs text-ink leading-snug select-all">
+                  {englishAlert.text}
+                </p>
+
+                {!englishAlert.shelterVerified && (
+                  <p className="text-[11px] text-[#92400E] font-medium">
+                    Unverified shelter omitted; confirm DDMA shelter verification before manual broadcast.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Card Action Row: Show on map + Show details */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-line">
+              <button
+                type="button"
+                onClick={() =>
+                  onHighlightFeatures &&
+                  onHighlightFeatures({
+                    zoneIds: cardView.zoneIds,
+                    shelterNames: cardView.shelterNames
+                  })
+                }
+                disabled={!hasMapTargets}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-surface hover:bg-subtle disabled:opacity-45 border border-line text-xs font-semibold text-brand transition-colors"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Show on map</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowDetails((prev) => !prev)}
+                aria-expanded={showDetails}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink transition-colors"
+              >
+                <span>{showDetails ? 'Hide details' : 'Show details'}</span>
+                {showDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            {/* Collapsible Long Details */}
+            {showDetails && (
+              <div className="pt-2 border-t border-line space-y-2.5 text-xs">
+                {report.summary && (
+                  <div className="p-2.5 rounded-control bg-canvas border border-line text-ink leading-relaxed whitespace-pre-line">
+                    {englishAlert
+                      ? sanitizeAlertDraftText(report.summary, report.alert_drafts?.context?.nearest_shelter)
+                      : normalizeAuthorityText(report.summary)}
+                  </div>
+                )}
+
+                {Boolean(report.recommended_actions?.length) && (
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-ink flex items-center justify-between">
+                      <span>Recommended actions</span>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {approvedActions.size}/{report.recommended_actions.length} signed off
+                      </span>
+                    </div>
+                    {report.recommended_actions.map((act) => {
+                      const isApproved = approvedActions.has(act.id);
+                      return (
+                        <div
+                          key={act.id}
+                          className={`p-2 rounded-control border space-y-1 ${
+                            isApproved ? 'bg-[#ECFDF5] border-[#6EE7B7]' : 'bg-canvas border-line'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-ink">{act.priority}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleActionApproval(act.id)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-control border border-line bg-surface text-[11px] font-semibold text-ink"
+                            >
+                              <CheckCircle2 className="w-3 h-3 text-[#047857]" />
+                              <span>{isApproved ? 'Signed off' : 'Sign off'}</span>
+                            </button>
+                          </div>
+                          <p className="text-ink">{normalizeAuthorityText(act.action)}</p>
+                          <p className="text-[11px] text-ink-muted">{normalizeAuthorityText(act.rationale)}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {Boolean(report.conflicts_detected?.length || report.limitations_and_warnings?.length) && (
+                  <div className="p-2.5 rounded-control bg-[#FFFBEB] border border-[#FCD34D] text-[#78350F] space-y-1">
+                    <div className="font-semibold flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#B45309]" />
+                      <span>Guardrails &amp; notes</span>
+                    </div>
+                    {[...(report.conflicts_detected || []), ...(report.limitations_and_warnings || [])].map((w, idx) => (
+                      <p key={idx} className="text-[11px] leading-snug">
+                        • {normalizeAuthorityText(w)}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {englishAlert && (
+                  <form onSubmit={handleLogAlertReview} className="pt-2 border-t border-line space-y-1.5">
+                    <label htmlFor="alert-reviewer-name" className="text-[11px] font-semibold text-ink block">
+                      Log human review (copy-only audit)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="alert-reviewer-name"
+                        type="text"
+                        value={reviewerName}
+                        onChange={(e) => setReviewerName(e.target.value)}
+                        placeholder="Officer name"
+                        className="flex-1 bg-canvas border border-line rounded-control px-2.5 py-1 text-xs text-ink"
+                      />
+                      <button
+                        type="submit"
+                        disabled={reviewLogging || reviewerName.trim().length < MIN_REVIEWER_CHARS}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white text-xs font-semibold shrink-0"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>{reviewLogging ? 'Saving…' : 'Log'}</span>
+                      </button>
+                    </div>
+                    {reviewError && <p className="text-[11px] text-emergency-ink">{reviewError}</p>}
+                    {reviewReceipt && (
+                      <p className="text-[11px] text-[#047857] font-medium">
+                        Logged by {reviewReceipt.reviewed_by} at {reviewReceipt.reviewed_at}.
+                      </p>
+                    )}
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Collapsed Agent Trace Toggle */}
+            <div className="pt-1 border-t border-line">
+              <button
+                type="button"
+                onClick={() => setShowTraces((prev) => !prev)}
+                aria-expanded={showTraces}
+                className="w-full flex items-center justify-between gap-2 text-[11px] text-ink-muted hover:text-ink py-0.5 transition-colors"
+              >
+                <span className="truncate font-medium">{cardView.traceText}</span>
+                <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
+                  {report.execution_duration_sec != null && <span>{report.execution_duration_sec}s</span>}
+                  {showTraces ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+
+              {showTraces && Boolean(report.tool_traces?.length) && (
+                <div className="mt-1.5 space-y-1">
+                  {report.tool_traces.map((trace, i) => (
+                    <div key={i} className="p-2 rounded-control bg-canvas border border-line text-[11px] space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-brand truncate">{trace.tool_name}</span>
+                        <span className="text-ink-muted tabular-nums shrink-0">{trace.execution_time_ms} ms</span>
+                      </div>
+                      <p className="text-ink-muted leading-snug">
+                        {normalizeAuthorityText(trace.output_summary)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Pinned Bottom Input */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleRunQuery(query);
         }}
-        className="space-y-2.5"
+        className="shrink-0 pt-2 border-t border-line flex items-center gap-1.5 bg-surface"
       >
-        <div className="relative">
-          <label htmlFor="ai-assistant-query" className="sr-only">Ask the Emergency Coordinator</label>
-          <textarea
-            id="ai-assistant-query"
-            name="aiQuery"
-            rows={2}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ask for a risk briefing, what-if scenario, or alert draft..."
-            className="w-full bg-surface border border-line rounded-panel p-3 pr-11 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand resize-none transition-colors"
-          />
-          <button
-            type="submit"
-            disabled={loading || !query.trim()}
-            className="absolute right-2.5 bottom-3 w-8 h-8 rounded-control bg-brand hover:bg-brand-hover disabled:bg-line text-white flex items-center justify-center transition-colors"
-            title="Send query"
-            aria-label="Send query"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          </button>
-        </div>
-
-        {/* Quick Suggestion Chips */}
-        <div className="space-y-1.5">
-          <span className="text-xs font-semibold text-ink-muted block">Suggested queries</span>
-          <div className="flex flex-col gap-1.5">
-            {QUICK_QUESTIONS.map((q, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setQuery(q);
-                  handleRunQuery(q);
-                }}
-                disabled={loading}
-                className="text-left text-xs px-3 py-2 rounded-control bg-surface hover:bg-brand-soft border border-line hover:border-brand-border text-ink transition-colors flex items-center justify-between gap-2"
-              >
-                <span className="line-clamp-2">{q}</span>
-                <Sparkles className="w-3.5 h-3.5 text-brand shrink-0" />
-              </button>
-            ))}
-          </div>
-        </div>
+        <label htmlFor="ai-assistant-query" className="sr-only">Ask AI Assistant</label>
+        <input
+          id="ai-assistant-query"
+          name="aiQuery"
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Ask…"
+          className="flex-1 min-w-0 bg-canvas focus:bg-surface border border-line focus:border-brand rounded-control px-3 py-2 text-xs text-ink placeholder:text-ink-muted transition-colors"
+        />
+        <button
+          type="submit"
+          disabled={loading || !query.trim()}
+          aria-label="Send query"
+          title="Send"
+          className="w-9 h-9 rounded-control bg-brand hover:bg-brand-hover disabled:bg-line text-white flex items-center justify-center shrink-0 transition-colors"
+        >
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+        </button>
       </form>
-
-      {/* Error Alert */}
-      {error && (
-        <div className="p-3 bg-emergency-soft border border-emergency-border rounded-panel text-xs text-emergency-ink flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-emergency shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Loading Indicator */}
-      {loading && (
-        <div className="bg-canvas border border-brand-border rounded-panel p-4 text-center space-y-2">
-          <Loader2 className="w-5 h-5 animate-spin text-brand mx-auto" />
-          <h4 className="font-semibold text-sm text-ink">Running multi-agent pipeline...</h4>
-          <p className="text-xs text-ink-muted">
-            Routing query through Coordinator, Scenario, Risk, Evacuation, and Alert agents.
-          </p>
-        </div>
-      )}
-
-      {/* Multi-Agent Report Output */}
-      {!loading && report && (
-        <div className="space-y-3.5">
-          {/* Status & Invoked Agents */}
-          <div className="bg-surface border border-line rounded-panel p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-ink text-sm flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-[#047857]" />
-                <span>Decision-support briefing</span>
-              </span>
-              <span className="text-xs text-ink-muted tabular-nums flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" />
-                <span>{report.execution_duration_sec}s</span>
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-ink-muted block">Agents invoked:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {report.agents_invoked.map((agent, i) => (
-                  <span
-                    key={i}
-                    className="px-2 py-0.5 rounded-control text-xs font-medium bg-brand-soft text-brand border border-brand-border flex items-center gap-1"
-                  >
-                    <Bot className="w-3.5 h-3.5" />
-                    <span>{agent}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Combined Executive Analysis */}
-          <div className="bg-surface border border-line rounded-panel p-3.5 space-y-2">
-            <h4 className="font-bold text-sm text-ink flex items-center gap-1.5 border-b border-line pb-2">
-              <FileText className="w-4 h-4 text-brand" />
-              <span>Combined analysis</span>
-            </h4>
-            <div className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line">
-              {report.summary}
-            </div>
-          </div>
-
-          {/* Recommended Actions for Human Review */}
-          {report.recommended_actions && report.recommended_actions.length > 0 && (
-            <div className="bg-surface border border-line rounded-panel p-3.5 space-y-3">
-              <div className="flex items-center justify-between border-b border-line pb-2 gap-2">
-                <h4 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#047857]" />
-                  <span>Recommended actions</span>
-                </h4>
-                <span className="text-xs font-medium text-ink-muted">
-                  {approvedActions.size} of {report.recommended_actions.length} signed off
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {report.recommended_actions.map((act) => {
-                  const isApproved = approvedActions.has(act.id);
-                  const priorityColor =
-                    act.priority === 'Urgent'
-                      ? 'bg-[#FEE2E2] text-[#7F1D1D] border border-[#FCA5A5]'
-                      : act.priority === 'High'
-                      ? 'bg-[#FEF3C7] text-[#78350F] border border-[#FCD34D]'
-                      : 'bg-brand-soft text-brand border border-brand-border';
-
-                  return (
-                    <div
-                      key={act.id}
-                      className={`p-3 rounded-panel border transition-colors ${
-                        isApproved ? 'bg-[#ECFDF5] border-[#6EE7B7]' : 'bg-canvas border-line'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono text-xs font-semibold text-ink-muted">{act.id}</span>
-                          <span className={`px-2 py-0.5 rounded-control text-xs font-semibold ${priorityColor}`}>
-                            {act.priority}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleActionApproval(act.id)}
-                          className={`px-2.5 py-1 rounded-control text-xs font-semibold border transition-colors flex items-center gap-1 ${
-                            isApproved
-                              ? 'bg-[#047857] text-white border-[#047857]'
-                              : 'bg-surface text-ink border-line hover:bg-subtle'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{isApproved ? 'Approved' : 'Sign off'}</span>
-                        </button>
-                      </div>
-
-                      <p className="font-semibold text-xs sm:text-sm text-ink mt-1.5 leading-snug">
-                        {act.action}
-                      </p>
-                      <p className="text-xs text-ink-muted mt-1 leading-snug">
-                        {act.rationale}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Conflicts & Limitations */}
-          {(report.conflicts_detected?.length > 0 || report.limitations_and_warnings?.length > 0) && (
-            <div className="bg-[#FFFBEB] border border-[#FCD34D] rounded-panel p-3.5 space-y-2 text-xs text-[#78350F]">
-              <div className="flex items-center gap-1.5 font-bold">
-                <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0" />
-                <span>Verification warnings &amp; guardrails</span>
-              </div>
-
-              {report.conflicts_detected?.length > 0 && (
-                <div className="space-y-1 pt-1.5 border-t border-[#FCD34D]/60">
-                  <span className="font-semibold block">Conflict alerts:</span>
-                  <ul className="list-disc list-inside space-y-0.5">
-                    {report.conflicts_detected.map((c, idx) => (
-                      <li key={idx}>{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {report.limitations_and_warnings?.length > 0 && (
-                <div className="space-y-1 pt-1.5 border-t border-[#FCD34D]/60">
-                  <span className="font-semibold block">Data limitations &amp; guardrails:</span>
-                  <ul className="list-disc list-inside space-y-0.5">
-                    {report.limitations_and_warnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* SHAP Factor Attribution Card */}
-          {report.risk_analysis?.shap_explanations && report.risk_analysis.shap_explanations.length > 0 && (
-            <div className="bg-surface border border-line rounded-panel p-3.5 space-y-3">
-              <div className="flex items-center justify-between border-b border-line pb-2 gap-2">
-                <div>
-                  <h4 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                    <Cpu className="w-4 h-4 text-brand" />
-                    <span>SHAP factor attribution</span>
-                  </h4>
-                  <p className="text-xs text-ink-muted">
-                    Susceptibility index drivers; risk score, not flood probability.
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded-control border border-brand-border shrink-0">
-                  On-demand SHAP
-                </span>
-              </div>
-
-              {report.district?.toLowerCase().includes('kamrup') && (
-                <div className="p-2.5 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#78350F] leading-snug">
-                  <b>Urban waterlogging limitation:</b> Kamrup Metropolitan shares Fold 4 with Barpeta (GroupKFold AUC: 0.6054, weakest fold). Model measures floodplain/hydrological susceptibility; localized drainage clogs require field checks.
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                {report.risk_analysis.shap_explanations.map((sh, idx) => (
-                  <div key={idx} className="bg-canvas border border-line rounded-panel p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-xs text-ink">Zone {sh.zone_id}</span>
-                        <span className="text-xs px-2 py-0.5 rounded-control font-semibold bg-[#FEF3C7] text-[#78350F] border border-[#FCD34D]">
-                          Score: {sh.predicted_risk_score}/100 ({sh.risk_level})
-                        </span>
-                        {sh.percentile_rank !== undefined && sh.percentile_rank !== null && (
-                          <span className="text-xs px-2 py-0.5 rounded-control font-medium bg-brand-soft text-brand border border-brand-border">
-                            {sh.percentile_rank}th percentile
-                          </span>
-                        )}
-                        {sh.reliability_label && (
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded-control font-semibold border ${
-                              sh.reliability_label === 'High'
-                                ? 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]'
-                                : sh.reliability_label === 'Moderate'
-                                ? 'bg-[#FFFBEB] text-[#92400E] border-[#FCD34D]'
-                                : 'bg-[#FEE2E2] text-[#7F1D1D] border-[#FCA5A5]'
-                            }`}
-                          >
-                            Reliability: {sh.reliability_label} ({sh.reliability_basis || 'district'})
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs text-ink-muted tabular-nums">Conf: {(sh.confidence * 100).toFixed(0)}%</span>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-xs font-medium text-ink-muted">Key contributing factors:</span>
-                      <div className="grid grid-cols-1 gap-1">
-                        {sh.top_contributing_factors?.slice(0, 3).map((f, fi) => (
-                          <div key={fi} className="flex items-center justify-between text-xs bg-surface p-2 rounded-control border border-line">
-                            <span className="font-medium text-ink">
-                              {f.feature}: <b className="tabular-nums">{f.observed_value}</b>
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold ${
-                              f.impact_direction === 'increases_risk'
-                                ? 'bg-[#FEE2E2] text-[#7F1D1D] border border-[#FCA5A5]'
-                                : 'bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7]'
-                            }`}>
-                              {f.shap_attribution > 0 ? `+${f.shap_attribution}` : f.shap_attribution}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Shelter Verification Status Breakdown */}
-          {report.evacuation_plan?.shelter_audit?.verification_counts && (() => {
-            const vc = report.evacuation_plan.shelter_audit.verification_counts;
-            const vOk = getVerificationToken('verified');
-            const vStale = getVerificationToken('stale');
-            const vUn = getVerificationToken('unverified');
-            return (
-              <div className="bg-surface border border-line rounded-panel p-3.5 space-y-3">
-                <div className="flex items-center justify-between border-b border-line pb-2 gap-2">
-                  <h4 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-[#047857]" />
-                    <span>Shelter verification audit</span>
-                  </h4>
-                  <span className={`px-2 py-0.5 rounded-control text-xs font-semibold ${PROVENANCE_BADGE.demo}`}>
-                    Demo data
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className={`p-2 rounded-panel ${vOk.badgeClass}`}>
-                    <span className="text-xs font-medium block">{vOk.label}</span>
-                    <span className="text-base font-bold tabular-nums">{vc.verified || 0}</span>
-                  </div>
-                  <div className={`p-2 rounded-panel ${vStale.badgeClass}`}>
-                    <span className="text-xs font-medium block">{vStale.label}</span>
-                    <span className="text-base font-bold tabular-nums">{vc.stale || 0}</span>
-                  </div>
-                  <div className={`p-2 rounded-panel ${vUn.badgeClass}`}>
-                    <span className="text-xs font-medium block">{vUn.label}</span>
-                    <span className="text-base font-bold tabular-nums">{vc.unverified || 0}</span>
-                  </div>
-                </div>
-
-                <div className="p-2.5 bg-canvas border border-line rounded-panel text-xs text-ink-muted leading-snug">
-                  Verification confirms physical location only. Capacity ({report.evacuation_plan.shelter_audit.total_capacity_beds} beds) and occupancy are <b>demo data</b>.
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Scenario / What-If Impact Card */}
-          {report.scenario_analysis && (
-            <div className="bg-surface border border-[#C4B5FD] rounded-panel p-3.5 space-y-3">
-              <div className="flex items-center justify-between border-b border-line pb-2 gap-2">
-                <div>
-                  <h4 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                    <CloudRain className="w-4 h-4 text-[#5B21B6]" />
-                    <span>Scenario impact: {report.scenario_analysis.scenario_label || 'Demo presets'}</span>
-                  </h4>
-                  <p className="text-xs text-ink-muted">
-                    Modelled risk-score shifts only (not flood probability, depth, or timing).
-                  </p>
-                </div>
-                <span className={`px-2 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.simulated}`}>
-                  Simulated
-                </span>
-              </div>
-
-              {report.scenario_analysis.mode === 'list' ? (
-                <div className="space-y-1.5">
-                  {report.scenario_analysis.presets?.map((p) => (
-                    <div key={p.id} className="p-2.5 rounded-control bg-[#F3E8FF]/60 border border-[#C4B5FD] text-xs flex items-center justify-between gap-2">
-                      <span className="font-semibold text-ink">{p.label || p.name}</span>
-                      <span className="tabular-nums text-xs text-[#5B21B6] shrink-0">
-                        {(p.assumed_rainfall_mm?.rain_7d ?? p.rain_7d_mm)} / {(p.assumed_rainfall_mm?.rain_15d ?? p.rain_15d_mm)} / {(p.assumed_rainfall_mm?.rain_30d ?? p.rain_30d_mm)} mm
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <>
-                  {report.scenario_analysis.assumed_rainfall_mm && (
-                    <div className="p-2.5 rounded-control bg-[#F3E8FF]/60 border border-[#C4B5FD] flex items-center justify-between flex-wrap gap-2 text-xs">
-                      <span className="font-semibold text-[#5B21B6]">Assumed rainfall:</span>
-                      <span className="font-semibold text-[#5B21B6] tabular-nums">
-                        7d: {report.scenario_analysis.assumed_rainfall_mm.rain_7d_mm} mm · 15d: {report.scenario_analysis.assumed_rainfall_mm.rain_15d_mm} mm · 30d: {report.scenario_analysis.assumed_rainfall_mm.rain_30d_mm} mm
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="p-2 bg-canvas border border-line rounded-panel">
-                      <span className="text-xs font-medium text-ink-muted block">Zones re-scored</span>
-                      <span className="text-base font-bold text-ink tabular-nums">
-                        {report.scenario_analysis.zones_rescored ?? 0}
-                      </span>
-                    </div>
-                    <div className="p-2 bg-emergency-soft border border-emergency-border rounded-panel">
-                      <span className="text-xs font-medium text-emergency-ink block">High/Crit change</span>
-                      <span className="text-base font-bold text-emergency-ink tabular-nums">
-                        {(report.scenario_analysis.high_risk_zone_delta ?? 0) >= 0
-                          ? `+${report.scenario_analysis.high_risk_zone_delta ?? 0}`
-                          : report.scenario_analysis.high_risk_zone_delta}
-                      </span>
-                    </div>
-                    <div className="p-2 bg-[#FFFBEB] border border-[#FCD34D] rounded-panel">
-                      <span className="text-xs font-medium text-[#78350F] block">Mean delta</span>
-                      <span className="text-base font-bold text-[#78350F] tabular-nums">
-                        {(report.scenario_analysis.mean_risk_score_change ?? 0) >= 0
-                          ? `+${report.scenario_analysis.mean_risk_score_change ?? 0}`
-                          : report.scenario_analysis.mean_risk_score_change}
-                      </span>
-                    </div>
-                  </div>
-
-                  {report.scenario_analysis.top_changed_zones?.length > 0 && (
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-semibold text-ink-muted block">Top zones by score shift:</span>
-                      <div className="space-y-1">
-                        {report.scenario_analysis.top_changed_zones.slice(0, 4).map((z, idx) => (
-                          <div key={idx} className="flex items-center justify-between text-xs bg-canvas px-2.5 py-1.5 rounded-control border border-line">
-                            <span className="font-semibold text-ink">{z.zone_id}</span>
-                            <span className="text-ink-muted tabular-nums">
-                              {z.baseline_score} → <b className="text-ink">{z.simulated_score}</b>{' '}
-                              <span className="text-emergency-ink font-semibold">({z.score_delta >= 0 ? `+${z.score_delta}` : z.score_delta})</span>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {report.scenario_analysis.shelters_in_newly_high_risk_zones?.length > 0 && (
-                    <div className="p-2.5 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#78350F] space-y-1">
-                      <span className="font-semibold block">Shelters in newly high-risk zones:</span>
-                      <p>
-                        {report.scenario_analysis.shelters_in_newly_high_risk_zones
-                          .map((s) => `${s.name} (${s.zone_id})`)
-                          .join(', ')}
-                      </p>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {report.scenario_analysis.preset_note && (
-                <p className="text-xs text-ink-muted leading-snug">
-                  {report.scenario_analysis.preset_note}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Citizen Alert Drafts Panel (Copy-Only, No Send Button) */}
-          {report.alert_drafts && (() => {
-            const draftsMap = report.alert_drafts.drafts || {};
-            const activeDraft = draftsMap[alertLangTab] || report.alert_drafts.primary_draft || {};
-            const isSms = (report.alert_drafts.channel || 'sms') === 'sms';
-            const charCount = activeDraft.char_count ?? (activeDraft.message_text?.length || 0);
-            const overLimit = isSms && charCount > 160;
-            const isUnavailable = activeDraft.status === 'unavailable' || activeDraft.status === 'not_requested';
-            const isRejected = activeDraft.status === 'rejected';
-
-            return (
-              <div className="bg-surface border border-[#FCD34D] rounded-panel p-3.5 space-y-3">
-                <div className="flex items-center justify-between border-b border-line pb-2 gap-2 flex-wrap">
-                  <div>
-                    <h4 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                      <MessageSquareWarning className="w-4 h-4 text-[#B45309]" />
-                      <span>Citizen alert drafts ({report.alert_drafts.zone_id})</span>
-                    </h4>
-                    <p className="text-xs text-ink-muted">
-                      Copy-only drafts; no automated send capability.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-2 py-0.5 rounded-control text-xs font-semibold bg-canvas text-ink border border-line">
-                      {isSms ? 'SMS' : 'App alert'}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-control text-xs font-semibold ${PROVENANCE_BADGE.demo}`}>
-                      Copy-only
-                    </span>
-                  </div>
-                </div>
-
-                {/* Language Tabs */}
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1 bg-subtle p-1 rounded-control">
-                    {[
-                      { id: 'en', label: 'English' },
-                      { id: 'hi', label: 'Hindi' },
-                      { id: 'as', label: 'Assamese' }
-                    ].map((tab) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setAlertLangTab(tab.id)}
-                        className={`px-2.5 py-1 rounded-control text-xs font-semibold transition-colors ${
-                          alertLangTab === tab.id
-                            ? 'bg-surface text-ink border border-line'
-                            : 'text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {isSms && !isUnavailable && (
-                    <span
-                      className={`text-xs font-semibold px-2 py-0.5 rounded-control border tabular-nums ${
-                        overLimit
-                          ? 'bg-emergency-soft text-emergency-ink border-emergency-border'
-                          : 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]'
-                      }`}
-                    >
-                      {charCount} / 160 chars
-                    </span>
-                  )}
-                </div>
-
-                {/* Mandatory Warnings */}
-                {report.alert_drafts.reviewer_warnings?.length > 0 && (
-                  <div className="p-2.5 rounded-panel bg-[#FFFBEB] border border-[#FCD34D] space-y-1 text-xs text-[#78350F]">
-                    {report.alert_drafts.reviewer_warnings.map((w, wi) => (
-                      <p key={wi} className="leading-snug flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 text-[#B45309] shrink-0 mt-0.5" />
-                        <span>{w}</span>
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                {/* Draft Text Box (Noto Sans supports Latin, Devanagari & Assamese clearly) */}
-                <div className={`p-3 rounded-panel border text-sm space-y-2 ${
-                  isRejected
-                    ? 'bg-emergency-soft border-emergency-border text-emergency-ink'
-                    : isUnavailable
-                    ? 'bg-canvas border-line text-ink-muted'
-                    : 'bg-canvas border-line text-ink'
-                }`}>
-                  {activeDraft.scenario_label && !isUnavailable && (
-                    <div className={`text-xs font-semibold px-2 py-0.5 rounded-control inline-block ${PROVENANCE_BADGE.simulated}`}>
-                      {activeDraft.scenario_label}
-                    </div>
-                  )}
-
-                  <p className="font-sans text-sm leading-relaxed whitespace-pre-wrap select-all">
-                    {activeDraft.message_text || 'No draft text available.'}
-                  </p>
-
-                  {!isUnavailable && (
-                    <div className="pt-2 border-t border-line text-xs font-medium text-ink-muted space-y-0.5">
-                      <p>{activeDraft.review_label || 'MACHINE-DRAFTED - requires human review before sending'}</p>
-                      {alertLangTab !== 'en' && (
-                        <p>{activeDraft.translation_label || 'machine-translated, needs native-speaker review'}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Copy Button (No Send button) */}
-                {!isUnavailable && !isRejected && (
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyDraft(activeDraft.full_text || activeDraft.message_text, alertLangTab)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-control bg-brand hover:bg-brand-hover text-white font-semibold text-xs transition-colors"
-                    >
-                      {copiedLang === alertLangTab ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{copiedLang === alertLangTab ? 'Copied draft' : 'Copy draft for manual review'}</span>
-                    </button>
-                    <span className="text-xs text-ink-muted">Copy-only (no send gateway)</span>
-                  </div>
-                )}
-
-                {/* Reviewed-By Audit Log Form */}
-                <form onSubmit={handleLogAlertReview} className="pt-2.5 border-t border-line space-y-2">
-                  <label htmlFor="alert-reviewer-name" className="text-xs font-semibold text-ink block">
-                    Human review sign-off (logs reviewer name and timestamp):
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="alert-reviewer-name"
-                      name="reviewerName"
-                      type="text"
-                      value={reviewerName}
-                      onChange={(e) => setReviewerName(e.target.value)}
-                      placeholder="Reviewed by (officer name)"
-                      className="flex-1 bg-surface border border-line rounded-control px-3 py-1.5 text-xs text-ink"
-                    />
-                    <button
-                      type="submit"
-                      disabled={reviewLogging || reviewerName.trim().length < 2 || isUnavailable || isRejected}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-control bg-[#047857] hover:bg-[#065F46] disabled:opacity-50 text-white font-semibold text-xs transition-colors shrink-0"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>{reviewLogging ? 'Logging...' : 'Log review'}</span>
-                    </button>
-                  </div>
-                  {reviewError && <p className="text-xs text-emergency-ink font-medium">{reviewError}</p>}
-                  {reviewReceipt && (
-                    <div className="p-2.5 rounded-control bg-[#ECFDF5] border border-[#6EE7B7] text-xs text-[#047857] flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        Audit #{reviewReceipt.audit_id} logged by <b>{reviewReceipt.reviewed_by}</b> at {reviewReceipt.reviewed_at} (copy-only).
-                      </span>
-                    </div>
-                  )}
-                </form>
-              </div>
-            );
-          })()}
-
-          {/* Tool Traces Accordion */}
-          {report.tool_traces && report.tool_traces.length > 0 && (
-            <div className="bg-canvas border border-line rounded-panel overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowTraces(!showTraces)}
-                className="w-full p-3.5 flex items-center justify-between text-xs font-semibold text-ink hover:bg-subtle transition-colors"
-              >
-                <div className="flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-brand" />
-                  <span>Tool outputs &amp; data sources ({report.tool_traces.length})</span>
-                </div>
-                {showTraces ? <ChevronUp className="w-4 h-4 text-ink-muted" /> : <ChevronDown className="w-4 h-4 text-ink-muted" />}
-              </button>
-
-              {showTraces && (
-                <div className="p-3.5 pt-0 space-y-2 border-t border-line">
-                  {report.tool_traces.map((trace, i) => (
-                    <div key={i} className="bg-surface p-2.5 rounded-control border border-line space-y-1">
-                      <div className="flex items-center justify-between text-xs gap-2">
-                        <span className="font-semibold text-brand font-mono">{trace.tool_name}</span>
-                        <div className="flex items-center gap-1.5">
-                          {trace.data_status && (
-                            <span className="text-xs font-medium px-1.5 py-0.5 rounded-control bg-canvas text-ink border border-line">
-                              {trace.data_status}
-                            </span>
-                          )}
-                          <span className="text-xs text-ink-muted tabular-nums">{trace.execution_time_ms} ms</span>
-                        </div>
-                      </div>
-                      <p className="text-xs text-ink leading-snug">
-                        {trace.output_summary}
-                      </p>
-                      <div className="flex items-center justify-between text-xs text-ink-muted pt-1 border-t border-line flex-wrap gap-1">
-                        <span>Agent: <b className="text-ink">{trace.agent}</b></span>
-                        <span>Source: <b className="text-ink">{trace.data_source}</b></span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
