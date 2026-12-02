@@ -240,7 +240,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                 <CheckCircle2 className="w-4 h-4 text-[#047857]" />
                 <span>Decision-support briefing</span>
               </span>
-              <span className="text-xs text-ink-muted font-mono tabular-nums flex items-center gap-1">
+              <span className="text-xs text-ink-muted tabular-nums flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
                 <span>{report.execution_duration_sec}s</span>
               </span>
@@ -421,7 +421,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-ink-muted font-mono tabular-nums">Conf: {(sh.confidence * 100).toFixed(0)}%</span>
+                      <span className="text-xs text-ink-muted tabular-nums">Conf: {(sh.confidence * 100).toFixed(0)}%</span>
                     </div>
 
                     <div className="space-y-1">
@@ -430,7 +430,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                         {sh.top_contributing_factors?.slice(0, 3).map((f, fi) => (
                           <div key={fi} className="flex items-center justify-between text-xs bg-surface p-2 rounded-control border border-line">
                             <span className="font-medium text-ink">
-                              {f.feature}: <b className="font-mono">{f.observed_value}</b>
+                              {f.feature}: <b className="tabular-nums">{f.observed_value}</b>
                             </span>
                             <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold ${
                               f.impact_direction === 'increases_risk'
@@ -470,15 +470,15 @@ export default function AIAssistantPanel({ activeScenario }) {
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className={`p-2 rounded-panel ${vOk.badgeClass}`}>
                     <span className="text-xs font-medium block">{vOk.label}</span>
-                    <span className="text-base font-bold font-mono tabular-nums">{vc.verified || 0}</span>
+                    <span className="text-base font-bold tabular-nums">{vc.verified || 0}</span>
                   </div>
                   <div className={`p-2 rounded-panel ${vStale.badgeClass}`}>
                     <span className="text-xs font-medium block">{vStale.label}</span>
-                    <span className="text-base font-bold font-mono tabular-nums">{vc.stale || 0}</span>
+                    <span className="text-base font-bold tabular-nums">{vc.stale || 0}</span>
                   </div>
                   <div className={`p-2 rounded-panel ${vUn.badgeClass}`}>
                     <span className="text-xs font-medium block">{vUn.label}</span>
-                    <span className="text-base font-bold font-mono tabular-nums">{vc.unverified || 0}</span>
+                    <span className="text-base font-bold tabular-nums">{vc.unverified || 0}</span>
                   </div>
                 </div>
 
@@ -512,7 +512,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                   {report.scenario_analysis.presets?.map((p) => (
                     <div key={p.id} className="p-2.5 rounded-control bg-[#F3E8FF]/60 border border-[#C4B5FD] text-xs flex items-center justify-between gap-2">
                       <span className="font-semibold text-ink">{p.label || p.name}</span>
-                      <span className="font-mono text-xs text-[#5B21B6] shrink-0">
+                      <span className="tabular-nums text-xs text-[#5B21B6] shrink-0">
                         {(p.assumed_rainfall_mm?.rain_7d ?? p.rain_7d_mm)} / {(p.assumed_rainfall_mm?.rain_15d ?? p.rain_15d_mm)} / {(p.assumed_rainfall_mm?.rain_30d ?? p.rain_30d_mm)} mm
                       </span>
                     </div>
@@ -523,7 +523,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                   {report.scenario_analysis.assumed_rainfall_mm && (
                     <div className="p-2.5 rounded-control bg-[#F3E8FF]/60 border border-[#C4B5FD] flex items-center justify-between flex-wrap gap-2 text-xs">
                       <span className="font-semibold text-[#5B21B6]">Assumed rainfall:</span>
-                      <span className="font-mono font-semibold text-[#5B21B6] tabular-nums">
+                      <span className="font-semibold text-[#5B21B6] tabular-nums">
                         7d: {report.scenario_analysis.assumed_rainfall_mm.rain_7d_mm} mm · 15d: {report.scenario_analysis.assumed_rainfall_mm.rain_15d_mm} mm · 30d: {report.scenario_analysis.assumed_rainfall_mm.rain_30d_mm} mm
                       </span>
                     </div>
@@ -532,13 +532,13 @@ export default function AIAssistantPanel({ activeScenario }) {
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="p-2 bg-canvas border border-line rounded-panel">
                       <span className="text-xs font-medium text-ink-muted block">Zones re-scored</span>
-                      <span className="text-base font-bold text-ink font-mono tabular-nums">
+                      <span className="text-base font-bold text-ink tabular-nums">
                         {report.scenario_analysis.zones_rescored ?? 0}
                       </span>
                     </div>
                     <div className="p-2 bg-emergency-soft border border-emergency-border rounded-panel">
                       <span className="text-xs font-medium text-emergency-ink block">High/Crit change</span>
-                      <span className="text-base font-bold text-emergency-ink font-mono tabular-nums">
+                      <span className="text-base font-bold text-emergency-ink tabular-nums">
                         {(report.scenario_analysis.high_risk_zone_delta ?? 0) >= 0
                           ? `+${report.scenario_analysis.high_risk_zone_delta ?? 0}`
                           : report.scenario_analysis.high_risk_zone_delta}
@@ -546,7 +546,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                     </div>
                     <div className="p-2 bg-[#FFFBEB] border border-[#FCD34D] rounded-panel">
                       <span className="text-xs font-medium text-[#78350F] block">Mean delta</span>
-                      <span className="text-base font-bold text-[#78350F] font-mono tabular-nums">
+                      <span className="text-base font-bold text-[#78350F] tabular-nums">
                         {(report.scenario_analysis.mean_risk_score_change ?? 0) >= 0
                           ? `+${report.scenario_analysis.mean_risk_score_change ?? 0}`
                           : report.scenario_analysis.mean_risk_score_change}
@@ -561,7 +561,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                         {report.scenario_analysis.top_changed_zones.slice(0, 4).map((z, idx) => (
                           <div key={idx} className="flex items-center justify-between text-xs bg-canvas px-2.5 py-1.5 rounded-control border border-line">
                             <span className="font-semibold text-ink">{z.zone_id}</span>
-                            <span className="font-mono text-ink-muted tabular-nums">
+                            <span className="text-ink-muted tabular-nums">
                               {z.baseline_score} → <b className="text-ink">{z.simulated_score}</b>{' '}
                               <span className="text-emergency-ink font-semibold">({z.score_delta >= 0 ? `+${z.score_delta}` : z.score_delta})</span>
                             </span>
@@ -649,7 +649,7 @@ export default function AIAssistantPanel({ activeScenario }) {
 
                   {isSms && !isUnavailable && (
                     <span
-                      className={`text-xs font-mono font-semibold px-2 py-0.5 rounded-control border tabular-nums ${
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-control border tabular-nums ${
                         overLimit
                           ? 'bg-emergency-soft text-emergency-ink border-emergency-border'
                           : 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]'
@@ -780,7 +780,7 @@ export default function AIAssistantPanel({ activeScenario }) {
                               {trace.data_status}
                             </span>
                           )}
-                          <span className="text-xs text-ink-muted font-mono tabular-nums">{trace.execution_time_ms} ms</span>
+                          <span className="text-xs text-ink-muted tabular-nums">{trace.execution_time_ms} ms</span>
                         </div>
                       </div>
                       <p className="text-xs text-ink leading-snug">

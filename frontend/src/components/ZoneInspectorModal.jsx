@@ -31,7 +31,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
           <span className="text-xs text-ink-muted block font-medium">
             Calibrated risk score
           </span>
-          <span className="text-xl font-bold text-ink font-mono tabular-nums">
+          <span className="text-xl font-bold text-ink tabular-nums">
             {zone.risk_score} <span className="text-xs text-ink-muted font-normal">/ 100</span>
           </span>
         </div>
@@ -47,7 +47,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
             <Mountain className="w-3.5 h-3.5 text-ink-muted" />
             <span>Mean elevation</span>
           </span>
-          <span className="font-semibold text-ink font-mono tabular-nums mt-0.5 block">
+          <span className="font-semibold text-ink tabular-nums mt-0.5 block">
             {zone.elevation_mean?.toFixed(1)} m
           </span>
         </div>
@@ -57,7 +57,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
             <Mountain className="w-3.5 h-3.5 text-ink-muted" />
             <span>Lowest point</span>
           </span>
-          <span className="font-semibold text-ink font-mono tabular-nums mt-0.5 block">
+          <span className="font-semibold text-ink tabular-nums mt-0.5 block">
             {zone.elevation_min?.toFixed(1)} m
           </span>
         </div>
@@ -67,7 +67,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
             <Waves className="w-3.5 h-3.5 text-brand" />
             <span>River distance</span>
           </span>
-          <span className="font-semibold text-brand font-mono tabular-nums mt-0.5 block">
+          <span className="font-semibold text-brand tabular-nums mt-0.5 block">
             {zone.dist_to_river_m?.toFixed(0)} m
           </span>
         </div>
@@ -77,7 +77,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
             <Compass className="w-3.5 h-3.5 text-ink-muted" />
             <span>Terrain slope</span>
           </span>
-          <span className="font-semibold text-ink font-mono tabular-nums mt-0.5 block">
+          <span className="font-semibold text-ink tabular-nums mt-0.5 block">
             {zone.slope_mean?.toFixed(2)}°
           </span>
         </div>
@@ -87,7 +87,7 @@ export default function ZoneInspectorModal({ zone, onClose, onEvacuateFromZone }
             <CloudRain className="w-3.5 h-3.5 text-brand" />
             <span>Rainfall applied</span>
           </span>
-          <span className="font-semibold text-ink font-mono tabular-nums mt-0.5 block text-xs">
+          <span className="font-semibold text-ink tabular-nums mt-0.5 block text-xs">
             7d: {zone.rain_7d_mm} mm · 15d: {zone.rain_15d_mm} mm · 30d: {zone.rain_30d_mm} mm
           </span>
         </div>

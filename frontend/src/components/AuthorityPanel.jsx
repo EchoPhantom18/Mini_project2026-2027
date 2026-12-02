@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   LifeBuoy,
   CloudRain,
@@ -44,6 +44,37 @@ function maskPhone(phone) {
   const last2 = digits.slice(-2) || '00';
   const prefix2 = digits.length >= 10 ? digits.slice(-10, -8) : '98';
   return `+91-${prefix2}xxx-xxx${last2}`;
+}
+
+function getSeverityMeta(priorityLevel, urgencyScore = 0) {
+  const level = (priorityLevel || '').toLowerCase();
+  const score = Number(urgencyScore) || 0;
+  if (level === 'critical' || score >= 75) {
+    return {
+      label: 'Critical',
+      barClass: 'border-l-4 border-l-[#B91C1C]',
+      badgeClass: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FCA5A5]'
+    };
+  }
+  if (level === 'high' || score >= 50) {
+    return {
+      label: 'High',
+      barClass: 'border-l-4 border-l-[#C2410C]',
+      badgeClass: 'bg-[#FFF7ED] text-[#9A3412] border border-[#FDBA74]'
+    };
+  }
+  if (level === 'moderate' || score >= 25) {
+    return {
+      label: 'Moderate',
+      barClass: 'border-l-4 border-l-[#B45309]',
+      badgeClass: 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]'
+    };
+  }
+  return {
+    label: 'Low',
+    barClass: 'border-l-4 border-l-[#15803D]',
+    badgeClass: 'bg-[#ECFDF5] text-[#166534] border border-[#6EE7B7]'
+  };
 }
 
 const DEMO_TEAMS = [
@@ -116,6 +147,14 @@ export default function AuthorityPanel({
   // SOS Queue filters & search
   const [statusFilter, setStatusFilter] = useState('Pending'); // 'Pending' | 'Dispatched' | 'Rescued' | 'all'
   const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    if (isSearchOpen && searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  }, [isSearchOpen]);
 
   // Dispatch modal state
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
@@ -384,17 +423,41 @@ export default function AuthorityPanel({
   };
 
   return (
-    <div className="flex flex-col h-full w-full max-w-full bg-surface border-r border-line text-ink overflow-hidden font-sans">
-      {/* Panel Header */}
-      <div className="px-3.5 sm:px-4 py-3 border-b border-line bg-canvas flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <h2 className="text-sm font-bold text-ink truncate">Rescue control operations</h2>
-          <p className="text-xs text-ink-muted truncate">Kamrup Metropolitan coordination</p>
-        </div>
-        <span className={`px-2 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
-          Demo data
-        </span>
-      </div>
+    <div className="flex flex-col h-full w-full min-w-0 max-w-full bg-surface border-r border-line text-ink overflow-hidden font-sans">
+      {/* Merged Operations Header + Uniform Navigation Tabs */}
+      <nav
+        aria-label="Authority dashboard sections"
+        className="flex items-center w-full min-w-0 max-w-full border-b border-line bg-subtle p-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-semibold shrink-0 overflow-x-auto"
+      >
+        {[
+          { id: 'queue', label: 'Queue', count: statusCounts.pending },
+          { id: 'teams', label: 'Teams' },
+          { id: 'shelters', label: 'Shelters' },
+          { id: 'whatif', label: 'What-If' },
+          { id: 'assistant', label: 'AI Assistant' }
+        ].map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 min-w-fit px-1.5 sm:px-2 py-1.5 sm:py-2 rounded-control text-center transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                isActive
+                  ? 'bg-surface text-brand border border-line'
+                  : 'text-ink-muted hover:text-ink hover:bg-surface/60 border border-transparent'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.id === 'queue' && tab.count > 0 && (
+                <span className="px-1 sm:px-1.5 py-0.5 rounded-control bg-emergency text-white text-[10px] sm:text-[11px] font-bold leading-none shrink-0 tabular-nums">
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
       {/* Confirmation Toast */}
       {toastMessage && (
@@ -404,81 +467,12 @@ export default function AuthorityPanel({
         </div>
       )}
 
-      {/* 5 Unified Tabs: Queue | Teams | Shelters | What-If | AI Agent */}
-      <div className="flex items-center w-full min-w-0 max-w-full border-b border-line bg-subtle p-1 gap-1 text-xs font-semibold shrink-0 overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setActiveTab('queue')}
-          className={`flex-1 min-w-fit px-2 py-2 rounded-control text-center transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-            activeTab === 'queue'
-              ? 'bg-surface text-brand border border-line'
-              : 'text-ink-muted hover:text-ink hover:bg-surface/60'
-          }`}
-        >
-          <span>Queue</span>
-          {statusCounts.pending > 0 && (
-            <span className="px-1.5 py-0.5 rounded-control bg-emergency text-white text-xs font-bold leading-none shrink-0 font-mono tabular-nums">
-              {statusCounts.pending}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('teams')}
-          className={`flex-1 min-w-fit px-2 py-2 rounded-control text-center transition-colors whitespace-nowrap ${
-            activeTab === 'teams'
-              ? 'bg-surface text-brand border border-line'
-              : 'text-ink-muted hover:text-ink hover:bg-surface/60'
-          }`}
-        >
-          <span>Teams</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('shelters')}
-          className={`flex-1 min-w-fit px-2 py-2 rounded-control text-center transition-colors whitespace-nowrap ${
-            activeTab === 'shelters'
-              ? 'bg-surface text-brand border border-line'
-              : 'text-ink-muted hover:text-ink hover:bg-surface/60'
-          }`}
-        >
-          <span>Shelters</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('whatif')}
-          className={`flex-1 min-w-fit px-2 py-2 rounded-control text-center transition-colors whitespace-nowrap ${
-            activeTab === 'whatif'
-              ? 'bg-surface text-brand border border-line'
-              : 'text-ink-muted hover:text-ink hover:bg-surface/60'
-          }`}
-        >
-          <span>What-If</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('assistant')}
-          className={`flex-1 min-w-fit px-2 py-2 rounded-control text-center transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-            activeTab === 'assistant'
-              ? 'bg-brand text-white'
-              : 'text-brand hover:bg-brand-soft'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span>AI Agent</span>
-        </button>
-      </div>
-
       {/* Tab Content Container */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+      <div className="flex-1 min-w-0 max-w-full overflow-y-auto overflow-x-hidden p-2 sm:p-3 space-y-2">
         {/* ================= TAB 1: SOS QUEUE ================= */}
         {activeTab === 'queue' && (
-          <div className="space-y-3">
-            {/* If a specific SOS is clicked -> Show Detail Panel */}
+          <div className="space-y-2 min-w-0 max-w-full">
+            {/* If a specific SOS is clicked -> Show Detail Drawer */}
             {activeSOS ? (
               <div className="space-y-3">
                 {/* Back Link */}
@@ -499,8 +493,8 @@ export default function AuthorityPanel({
                         <h3 className="font-bold text-base text-ink">
                           #{activeSOS.id} · {activeSOS.citizen_name}
                         </h3>
-                        <span className={`text-xs px-2 py-0.5 rounded-control font-semibold ${getRiskToken(activeSOS.priority_level).badgeClass}`}>
-                          {activeSOS.priority_level}
+                        <span className={`text-xs px-2 py-0.5 rounded-control font-semibold ${getSeverityMeta(activeSOS.priority_level, activeSOS.urgency_score).badgeClass}`}>
+                          {getSeverityMeta(activeSOS.priority_level, activeSOS.urgency_score).label}
                         </span>
                         <span
                           className={`text-xs px-2 py-0.5 rounded-control font-semibold border ${
@@ -515,12 +509,12 @@ export default function AuthorityPanel({
                         </span>
                       </div>
                       <p className="text-xs text-ink-muted mt-1">
-                        Phone: <span className="font-mono text-ink font-semibold">{maskPhone(activeSOS.phone)}</span>
+                        Phone: <span className="text-ink font-semibold tabular-nums">{maskPhone(activeSOS.phone)}</span>
                       </p>
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-2xl font-bold text-emergency font-mono tabular-nums leading-none" title="Urgency score: hand-authored demo value">
+                      <div className="text-2xl font-bold text-[#B91C1C] tabular-nums leading-none" title="Urgency score: hand-authored demo value">
                         {Math.round(activeSOS.urgency_score)}
                       </div>
                       <span className="text-xs text-ink-muted font-medium">
@@ -534,7 +528,7 @@ export default function AuthorityPanel({
                     <span className="px-2 py-0.5 rounded-control bg-brand-soft text-brand border border-brand-border font-medium">
                       Water: {activeSOS.water_depth_level}
                     </span>
-                    <span className="px-2 py-0.5 rounded-control bg-subtle text-ink border border-line font-medium">
+                    <span className="px-2 py-0.5 rounded-control bg-subtle text-ink border border-line font-medium tabular-nums">
                       People: {activeSOS.people_count}
                     </span>
                     {activeSOS.has_medical_emergency && (
@@ -574,10 +568,10 @@ export default function AuthorityPanel({
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-ink-muted text-xs pt-1">
                         <div>
-                          Distance: <b className="text-ink font-mono">{activeSOS.nearest_shelter?.distance_km ?? 1.4} km</b>
+                          Distance: <b className="text-ink tabular-nums">{activeSOS.nearest_shelter?.distance_km ?? 1.4} km</b>
                         </div>
                         <div>
-                          Space: <b className="text-ink">{activeSOS.nearest_shelter?.available_capacity ?? 400} beds (demo data)</b>
+                          Space: <b className="text-ink tabular-nums">{activeSOS.nearest_shelter?.available_capacity ?? 400} beds (demo data)</b>
                         </div>
                         <div>
                           Status: <span className="font-semibold text-[#047857]">Active</span>
@@ -608,7 +602,7 @@ export default function AuthorityPanel({
                           <Truck className="w-4 h-4 text-[#B45309] shrink-0" />
                           <div>
                             <p className="font-bold">Team dispatched</p>
-                            <p className="text-xs">
+                            <p className="text-xs tabular-nums">
                               {activeSOS.assigned_team || 'SDRF Boat Unit 2'} · ETA: {activeSOS.estimated_eta_min || 20} min
                             </p>
                           </div>
@@ -636,88 +630,93 @@ export default function AuthorityPanel({
               </div>
             ) : (
               /* ================= COMPACT QUEUE LIST ================= */
-              <div className="space-y-2.5">
-                {/* Search Bar */}
-                <div className="relative">
-                  <label htmlFor="sos-queue-search" className="sr-only">Search SOS requests</label>
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-ink-muted" />
-                  <input
-                    id="sos-queue-search"
-                    name="sosQueueSearch"
-                    type="text"
-                    placeholder="Search by name, phone, needs..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full text-xs pl-8 pr-12 py-2 rounded-control border border-line bg-canvas focus:bg-surface focus:border-brand transition-colors"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-2 text-xs text-ink-muted hover:text-ink"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-
-                {/* Filters: Pending / Dispatched / Rescued / All */}
-                <div className="flex items-center flex-wrap gap-1 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('Pending')}
-                    className={`px-2 py-1.5 rounded-control font-semibold transition-colors shrink-0 flex items-center gap-1 ${
-                      statusFilter === 'Pending'
-                        ? 'bg-brand text-white'
-                        : 'bg-canvas border border-line text-ink-muted hover:text-ink hover:bg-subtle'
-                    }`}
+              <div className="space-y-2 min-w-0 max-w-full">
+                {/* Single-row Segmented Filters + Collapsible Search Toggle */}
+                <div className="flex items-center gap-1.5 w-full min-w-0 max-w-full">
+                  <div
+                    role="group"
+                    aria-label="Filter SOS requests by status"
+                    className="flex flex-1 min-w-0 items-center justify-between bg-subtle p-0.5 rounded-control border border-line overflow-x-auto"
                   >
-                    <span>Pending</span>
-                    <span className="font-mono tabular-nums">({statusCounts.pending})</span>
-                  </button>
+                    {[
+                      { id: 'Pending', label: 'Pending', count: statusCounts.pending },
+                      { id: 'Dispatched', label: 'Dispatched', count: statusCounts.dispatched },
+                      { id: 'Rescued', label: 'Rescued', count: statusCounts.rescued },
+                      { id: 'all', label: 'All', count: statusCounts.all }
+                    ].map((opt) => {
+                      const active = statusFilter === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setStatusFilter(opt.id)}
+                          aria-pressed={active}
+                          className={`sm:flex-auto min-w-fit px-1.5 sm:px-2 py-1 rounded-[6px] text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap text-center tabular-nums ${
+                            active
+                              ? 'bg-surface text-ink shadow-sm'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {opt.label} ({opt.count})
+                        </button>
+                      );
+                    })}
+                  </div>
 
                   <button
                     type="button"
-                    onClick={() => setStatusFilter('Dispatched')}
-                    className={`px-2.5 py-1.5 rounded-control font-semibold transition-colors shrink-0 flex items-center gap-1 ${
-                      statusFilter === 'Dispatched'
-                        ? 'bg-brand text-white'
-                        : 'bg-canvas border border-line text-ink-muted hover:text-ink hover:bg-subtle'
+                    onClick={() => setIsSearchOpen((prev) => !prev)}
+                    aria-label={isSearchOpen ? 'Hide search' : 'Search SOS requests'}
+                    aria-expanded={isSearchOpen || Boolean(searchQuery)}
+                    className={`w-8 h-8 rounded-control border flex items-center justify-center shrink-0 transition-colors ${
+                      isSearchOpen || searchQuery
+                        ? 'bg-brand-soft border-brand-border text-brand'
+                        : 'bg-canvas border-line text-ink-muted hover:text-ink hover:bg-subtle'
                     }`}
                   >
-                    <span>Dispatched</span>
-                    <span className="font-mono tabular-nums">({statusCounts.dispatched})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('Rescued')}
-                    className={`px-2.5 py-1.5 rounded-control font-semibold transition-colors shrink-0 flex items-center gap-1 ${
-                      statusFilter === 'Rescued'
-                        ? 'bg-brand text-white'
-                        : 'bg-canvas border border-line text-ink-muted hover:text-ink hover:bg-subtle'
-                    }`}
-                  >
-                    <span>Rescued</span>
-                    <span className="font-mono tabular-nums">({statusCounts.rescued})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('all')}
-                    className={`px-2.5 py-1.5 rounded-control font-semibold transition-colors shrink-0 flex items-center gap-1 ${
-                      statusFilter === 'all'
-                        ? 'bg-brand text-white'
-                        : 'bg-canvas border border-line text-ink-muted hover:text-ink hover:bg-subtle'
-                    }`}
-                  >
-                    <span>All</span>
-                    <span className="font-mono tabular-nums">({statusCounts.all})</span>
+                    <Search className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {/* Dense Queue Table/Rows */}
-                <div className="divide-y divide-line border border-line rounded-panel bg-surface overflow-hidden">
+                {/* Expandable Search Bar */}
+                {(isSearchOpen || searchQuery) && (
+                  <div className="relative">
+                    <label htmlFor="sos-queue-search" className="sr-only">Search SOS requests</label>
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-ink-muted" />
+                    <input
+                      ref={searchInputRef}
+                      id="sos-queue-search"
+                      name="sosQueueSearch"
+                      type="text"
+                      placeholder="Search name, phone, needs..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full text-xs pl-8 pr-12 py-2 rounded-control border border-line bg-canvas focus:bg-surface focus:border-brand transition-colors"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-2.5 top-2 text-xs text-ink-muted hover:text-ink font-medium"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* List Header + Provenance Note */}
+                <div className="flex items-baseline justify-between gap-2 px-0.5 min-w-0">
+                  <h2 className="text-xs font-semibold text-ink shrink-0">
+                    SOS calls ({sortedAndFilteredQueue.length})
+                  </h2>
+                  <span className="text-[11px] sm:text-xs text-ink-muted truncate">
+                    demo scores, hand-authored
+                  </span>
+                </div>
+
+                {/* Dense Two-Line Queue Rows */}
+                <div className="divide-y divide-line border border-line rounded-panel bg-surface overflow-hidden w-full min-w-0 max-w-full">
                   {sortedAndFilteredQueue.length === 0 ? (
                     <div className="p-6 text-center text-ink-muted text-xs bg-canvas">
                       No calls matching &ldquo;{searchQuery || statusFilter}&rdquo;.
@@ -725,56 +724,79 @@ export default function AuthorityPanel({
                   ) : (
                     sortedAndFilteredQueue.map((item) => {
                       const isSelected = selectedSOSId === item.id;
-                      const noteText = item.notes || item.message || 'Distress call registered';
-                      const pTok = getRiskToken(item.priority_level);
+                      const noteText = item.notes || item.message || '';
+                      const sev = getSeverityMeta(item.priority_level, item.urgency_score);
 
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={`compact-row-${item.id}`}
                           onClick={() => handleRowClick(item)}
-                          className={`px-3 py-2.5 transition-colors cursor-pointer text-xs ${
+                          className={`block w-full min-w-0 max-w-full overflow-hidden text-left px-2.5 py-2 transition-colors cursor-pointer text-xs ${sev.barClass} ${
                             isSelected ? 'bg-brand-soft' : 'bg-surface hover:bg-canvas'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 leading-snug">
-                            <span className="font-bold text-ink truncate">
-                              #{item.id} · {item.citizen_name}
-                            </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className={`text-xs px-1.5 py-0.5 rounded-control font-semibold ${pTok.badgeClass}`}>
-                                {item.priority_level}
+                          {/* Line 1: Name, people count, severity text label + urgency score */}
+                          <div className="flex items-center justify-between gap-2 leading-tight min-w-0 max-w-full">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-ink truncate">
+                                #{item.id} · {item.citizen_name}
                               </span>
-                              <span className="font-bold text-sm text-emergency font-mono tabular-nums" title="Urgency score: hand-authored demo value">
+                              <span className="text-ink-muted shrink-0 tabular-nums">
+                                · {item.people_count} {item.people_count === 1 ? 'person' : 'people'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className={`text-[11px] px-1.5 py-0.5 rounded-control font-semibold leading-none ${sev.badgeClass}`}>
+                                {sev.label}
+                              </span>
+                              <span
+                                className="font-bold text-sm text-[#B91C1C] tabular-nums leading-none"
+                                title="Urgency score: hand-authored demo value"
+                              >
                                 {Math.round(item.urgency_score)}
                               </span>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-xs text-ink-muted mt-0.5 truncate">
-                            <span>{item.people_count} {item.people_count === 1 ? 'person' : 'people'}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-medium text-ink">{item.water_depth_level} water</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate">
-                              {item.has_medical_emergency
-                                ? 'Medical'
-                                : item.has_infants
-                                ? 'Infant'
-                                : item.has_elderly
-                                ? 'Elderly'
-                                : 'Standard'}
+                          {/* Line 2: Need tags + truncated single-line quote fallback or status */}
+                          <div className="flex items-center gap-1 flex-wrap mt-1 text-[11px] leading-tight min-w-0 max-w-full">
+                            <span className="px-1.5 py-0.5 rounded-control bg-subtle text-ink font-medium">
+                              {item.water_depth_level} water
                             </span>
-                            {item.status === 'Dispatched' && (
-                              <span className="text-xs text-brand font-semibold shrink-0 ml-auto">
-                                Dispatched
+                            {item.has_medical_emergency && (
+                              <span className="px-1.5 py-0.5 rounded-control bg-emergency-soft text-emergency-ink border border-emergency-border font-semibold">
+                                Medical
+                              </span>
+                            )}
+                            {item.has_infants && (
+                              <span className="px-1.5 py-0.5 rounded-control bg-[#F3E8FF] text-[#5B21B6] font-semibold">
+                                Infant
+                              </span>
+                            )}
+                            {item.has_elderly && (
+                              <span className="px-1.5 py-0.5 rounded-control bg-[#FFFBEB] text-[#92400E] font-semibold">
+                                Elderly
+                              </span>
+                            )}
+                            {item.status !== 'Pending' && (
+                              <span
+                                className={`ml-auto font-semibold ${
+                                  item.status === 'Dispatched' ? 'text-brand' : 'text-[#047857]'
+                                }`}
+                              >
+                                {item.status}
                               </span>
                             )}
                           </div>
 
-                          <p className="text-xs text-ink-muted truncate mt-0.5">
-                            &ldquo;{noteText}&rdquo;
-                          </p>
-                        </div>
+                          {noteText && (
+                            <p className="text-xs text-ink-muted truncate max-w-full mt-1 leading-tight">
+                              &ldquo;{noteText}&rdquo;
+                            </p>
+                          )}
+                        </button>
                       );
                     })
                   )}
@@ -787,14 +809,12 @@ export default function AuthorityPanel({
         {/* ================= TAB 2: TEAMS ================= */}
         {activeTab === 'teams' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-1">
+            <div className="flex items-baseline justify-between gap-2 pb-1">
               <div>
                 <h3 className="text-sm font-bold text-ink">Emergency response teams</h3>
                 <p className="text-xs text-ink-muted">SDRF, NDRF, and medical units in Kamrup Metropolitan</p>
               </div>
-              <span className={`px-2 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
-                Demo data
-              </span>
+              <span className="text-xs text-ink-muted shrink-0">demo units</span>
             </div>
 
             <div className="divide-y divide-line border border-line rounded-panel bg-surface overflow-hidden">
@@ -864,9 +884,9 @@ export default function AuthorityPanel({
 
                     <div className="grid grid-cols-2 gap-1.5 text-xs pt-2 border-t border-line text-ink-muted">
                       <div>Base: <b className="text-ink">{team.base}</b></div>
-                      <div>Capacity: <b className="text-ink font-mono">{team.capacity} persons</b></div>
-                      <div>Crew: <b className="text-ink font-mono">{team.personnel} staff</b></div>
-                      <div>Radio: <b className="text-ink font-mono">CH-07 (SDRF)</b></div>
+                      <div>Capacity: <b className="text-ink tabular-nums">{team.capacity} persons</b></div>
+                      <div>Crew: <b className="text-ink tabular-nums">{team.personnel} staff</b></div>
+                      <div>Radio: <b className="text-ink tabular-nums">CH-07 (SDRF)</b></div>
                     </div>
 
                     <div className="pt-1 flex justify-end">
@@ -889,14 +909,12 @@ export default function AuthorityPanel({
         {/* ================= TAB 3: SHELTERS ================= */}
         {activeTab === 'shelters' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-1">
+            <div className="flex items-baseline justify-between gap-2 pb-1">
               <div>
                 <h3 className="text-sm font-bold text-ink">Designated relief shelters</h3>
                 <p className="text-xs text-ink-muted">Verification audit &amp; listed bed capacity</p>
               </div>
-              <span className={`px-2 py-0.5 rounded-control text-xs font-semibold shrink-0 ${PROVENANCE_BADGE.demo}`}>
-                Demo data
-              </span>
+              <span className="text-xs text-ink-muted shrink-0">capacity is demo data</span>
             </div>
 
             <div className="p-3 rounded-panel bg-canvas border border-line text-xs text-ink-muted flex items-start gap-2">
@@ -909,19 +927,19 @@ export default function AuthorityPanel({
             <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
               <div className="bg-canvas p-2 rounded-control border border-line">
                 <span className="text-ink-muted block text-xs">Total</span>
-                <span className="text-ink font-bold text-sm font-mono tabular-nums">{verificationCounts.total}</span>
+                <span className="text-ink font-bold text-sm tabular-nums">{verificationCounts.total}</span>
               </div>
               <div className="p-2 rounded-control bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7]">
                 <span className="block text-xs">Verified</span>
-                <span className="font-bold text-sm font-mono tabular-nums">{verificationCounts.verified}</span>
+                <span className="font-bold text-sm tabular-nums">{verificationCounts.verified}</span>
               </div>
               <div className="p-2 rounded-control bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]">
                 <span className="block text-xs">Stale</span>
-                <span className="font-bold text-sm font-mono tabular-nums">{verificationCounts.stale}</span>
+                <span className="font-bold text-sm tabular-nums">{verificationCounts.stale}</span>
               </div>
               <div className="p-2 rounded-control bg-[#F1F5F9] text-[#334155] border border-[#94A3B8]">
                 <span className="block text-xs">Unverified</span>
-                <span className="font-bold text-sm font-mono tabular-nums">{verificationCounts.unverified}</span>
+                <span className="font-bold text-sm tabular-nums">{verificationCounts.unverified}</span>
               </div>
             </div>
 
@@ -976,7 +994,7 @@ export default function AuthorityPanel({
                             Verified by: <b className="text-ink">{s.verified_by || 'Unrecorded'}</b>
                           </span>
                           {s.verified_at && (
-                            <span className="font-mono">{new Date(s.verified_at).toLocaleDateString()}</span>
+                            <span className="tabular-nums">{new Date(s.verified_at).toLocaleDateString()}</span>
                           )}
                         </div>
                         {s.verification_source && (
@@ -989,7 +1007,7 @@ export default function AuthorityPanel({
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-ink-muted font-medium">Occupancy (demo)</span>
-                          <span className="font-semibold text-ink font-mono tabular-nums">
+                          <span className="font-semibold text-ink tabular-nums">
                             {occupancy} / {capacity} ({occPct}%)
                           </span>
                         </div>
@@ -1000,11 +1018,11 @@ export default function AuthorityPanel({
 
                       <div className="grid grid-cols-2 gap-1.5 text-xs pt-2 border-t border-line text-ink-muted">
                         <div>
-                          Capacity: <b className="text-ink font-mono">{capacity} beds</b>{' '}
+                          Capacity: <b className="text-ink tabular-nums">{capacity} beds</b>{' '}
                           <span className={`px-1 py-0.5 rounded-control text-xs ${PROVENANCE_BADGE.demo}`}>Demo</span>
                         </div>
-                        <div>Elevation: <b className="text-ink font-mono">{s.elevation_m} m</b></div>
-                        <div>Available: <b className="text-[#047857] font-mono">{s.available_capacity ?? (capacity - occupancy)} beds</b></div>
+                        <div>Elevation: <b className="text-ink tabular-nums">{s.elevation_m} m</b></div>
+                        <div>Available: <b className="text-[#047857] tabular-nums">{s.available_capacity ?? (capacity - occupancy)} beds</b></div>
                         <div>Emergency: <a href="tel:112" onClick={(e) => e.stopPropagation()} className="text-brand underline font-semibold">112</a></div>
                       </div>
 
@@ -1089,7 +1107,7 @@ export default function AuthorityPanel({
                       }`}
                     >
                       <span className="leading-snug">{title}</span>
-                      <span className="text-xs text-ink-muted shrink-0 font-mono tabular-nums">
+                      <span className="text-xs text-ink-muted shrink-0 tabular-nums">
                         7d {p.rain_7d_mm} mm
                       </span>
                     </button>
@@ -1114,7 +1132,7 @@ export default function AuthorityPanel({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <label htmlFor="sim-rain-7d" className="text-ink-muted">Rainfall in last 7 days</label>
-                    <span className="font-semibold font-mono text-ink tabular-nums">{rain7d} mm</span>
+                    <span className="font-semibold text-ink tabular-nums">{rain7d} mm</span>
                   </div>
                   <input
                     id="sim-rain-7d"
@@ -1132,7 +1150,7 @@ export default function AuthorityPanel({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <label htmlFor="sim-rain-15d" className="text-ink-muted">Rainfall in last 15 days</label>
-                    <span className="font-semibold font-mono text-ink tabular-nums">{rain15d} mm</span>
+                    <span className="font-semibold text-ink tabular-nums">{rain15d} mm</span>
                   </div>
                   <input
                     id="sim-rain-15d"
@@ -1150,7 +1168,7 @@ export default function AuthorityPanel({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <label htmlFor="sim-rain-30d" className="text-ink-muted">Rainfall in last 30 days</label>
-                    <span className="font-semibold font-mono text-ink tabular-nums">{rain30d} mm</span>
+                    <span className="font-semibold text-ink tabular-nums">{rain30d} mm</span>
                   </div>
                   <input
                     id="sim-rain-30d"
@@ -1276,7 +1294,7 @@ export default function AuthorityPanel({
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
                   <label htmlFor="dispatch-eta" className="text-ink-muted font-semibold">Estimated arrival time</label>
-                  <span className="font-bold text-ink font-mono tabular-nums">{etaMinutes} mins</span>
+                  <span className="font-bold text-ink tabular-nums">{etaMinutes} mins</span>
                 </div>
                 <input
                   id="dispatch-eta"
@@ -1471,7 +1489,7 @@ export default function AuthorityPanel({
                       }`}>
                         {log.action}
                       </span>
-                      <span className="text-xs text-ink-muted font-mono tabular-nums">
+                      <span className="text-xs text-ink-muted tabular-nums">
                         {log.at ? new Date(log.at).toLocaleString() : ''}
                       </span>
                     </div>

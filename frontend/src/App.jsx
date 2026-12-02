@@ -616,39 +616,38 @@ export default function App() {
         onOpenHowToUse={() => setIsWelcomeOpen(true)}
       />
 
-      {/* Authority View KPI Bar: Visual hierarchy with primary focal metric + secondary operational context */}
+      {/* Authority View Slim KPI Strip: Only Pending rescue emphasised */}
       {activeTab === 'authority' && (
-        <div className="bg-surface border-b border-line px-2 sm:px-5 py-2 z-20 shrink-0 w-full max-w-full overflow-hidden">
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-4 gap-1.5 sm:gap-3 w-full min-w-0">
+        <div className="bg-surface border-b border-line px-2 sm:px-5 py-1.5 z-20 shrink-0 w-full max-w-full overflow-hidden">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:flex sm:items-center sm:justify-between gap-1.5 sm:gap-4 w-full min-w-0">
             {/* Primary focal KPI */}
-            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-emergency-soft border border-emergency-border min-w-0">
-              <div className="min-w-0">
-                <span className="text-xs font-medium text-emergency-ink block leading-tight truncate">Pending rescue</span>
-                <span className="text-xs text-ink-muted hidden sm:block truncate">Awaiting dispatch</span>
-              </div>
-              <span className="text-lg sm:text-xl font-bold text-emergency font-mono tabular-nums shrink-0">
+            <div className="flex items-center justify-between sm:justify-start gap-2 px-2 py-1 rounded-control bg-emergency-soft border border-emergency-border min-w-0">
+              <span className="text-[11px] sm:text-xs font-semibold text-emergency-ink truncate">
+                Pending rescue
+              </span>
+              <span className="text-base sm:text-lg font-bold text-[#B91C1C] tabular-nums leading-none shrink-0">
                 {triageData?.summary?.pending_requests ?? 0}
               </span>
             </div>
 
-            {/* Secondary KPIs */}
-            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
-              <span className="text-xs font-medium text-ink-muted truncate">People at risk</span>
-              <span className="text-sm sm:text-base font-bold text-ink font-mono tabular-nums shrink-0">
+            {/* Quiet secondary metrics */}
+            <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 px-1.5 sm:px-0 py-1 min-w-0 sm:divide-x sm:divide-line">
+              <span className="text-[11px] sm:text-xs text-ink-muted truncate">People at risk</span>
+              <span className="text-xs sm:text-sm font-semibold text-ink tabular-nums sm:pl-2 shrink-0">
                 {triageData?.summary?.total_people_at_risk ?? 0}
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
-              <span className="text-xs font-medium text-ink-muted truncate">Medical alerts</span>
-              <span className="text-sm sm:text-base font-bold text-[#B45309] font-mono tabular-nums shrink-0">
+            <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 px-1.5 sm:px-0 py-1 min-w-0 sm:divide-x sm:divide-line">
+              <span className="text-[11px] sm:text-xs text-ink-muted truncate">Medical alerts</span>
+              <span className="text-xs sm:text-sm font-semibold text-[#92400E] tabular-nums sm:pl-2 shrink-0">
                 {triageData?.summary?.medical_emergencies_pending ?? 0}
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-control bg-canvas border border-line min-w-0">
-              <span className="text-xs font-medium text-ink-muted truncate">Teams ready (demo)</span>
-              <span className="text-sm font-semibold text-[#047857] font-mono tabular-nums shrink-0">
+            <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 px-1.5 sm:px-0 py-1 min-w-0 sm:divide-x sm:divide-line">
+              <span className="text-[11px] sm:text-xs text-ink-muted truncate">Teams ready (demo)</span>
+              <span className="text-xs sm:text-sm font-semibold text-[#047857] tabular-nums sm:pl-2 shrink-0">
                 {teams.filter((t) => t.status === 'Available').length}/{teams.length}
               </span>
             </div>
@@ -657,9 +656,9 @@ export default function App() {
       )}
 
       {/* Main Workspace Layout */}
-      <div className="flex flex-col-reverse sm:flex-row flex-1 min-w-0 relative overflow-hidden">
+      <div className="flex flex-col-reverse sm:flex-row flex-1 w-full min-w-0 max-w-full relative overflow-hidden">
         {/* Left / Bottom Control Panel */}
-        <div className={`w-full min-w-0 ${activeTab === 'authority' ? 'sm:w-[400px]' : 'sm:w-[420px] lg:w-[460px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
+        <div className={`w-full min-w-0 max-w-full overflow-hidden ${activeTab === 'authority' ? 'sm:w-[420px]' : 'sm:w-[420px] lg:w-[460px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
           {activeTab === 'citizen' ? (
             <CitizenPanel
               step={citizenStep}

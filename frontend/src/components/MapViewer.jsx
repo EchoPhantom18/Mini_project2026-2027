@@ -71,24 +71,79 @@ function maskPhone(phone) {
   return `+91-${prefix2}xxx-xxx${last2}`;
 }
 
+const KAMRUP_CORE_BOUNDS = [
+  [26.115, 91.66],
+  [26.198, 91.83]
+];
+
+// Bounds covering Kamrup Metropolitan + immediate river buffer for marker coordinate sanity check
+function isValidKamrupCoord(lat, lon) {
+  if (typeof lat !== 'number' || typeof lon !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
+  if (lat === 0 && lon === 0) return false;
+  return lat >= 25.95 && lat <= 26.35 && lon >= 91.55 && lon <= 92.25;
+}
+
+const buildSOSShapeSvg = (status, fillHex, size, isSelected) => {
+  const normStatus = (status || 'Pending').toLowerCase();
+  const ring = isSelected
+    ? `<circle cx="20" cy="20" r="19" fill="none" stroke="#1D4ED8" stroke-width="2.5"/>`
+    : '';
+
+  if (normStatus === 'dispatched') {
+    // Amber octagon/circle with dashed inner ring for dispatched rescue unit
+    return `
+      <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 4px rgba(15,23,42,0.28));">
+        ${ring}
+        <circle cx="20" cy="20" r="15" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2.2"/>
+        <circle cx="20" cy="20" r="11.5" fill="none" stroke="#FFFFFF" stroke-width="1" stroke-dasharray="3 2" opacity="0.85"/>
+      </svg>
+    `;
+  }
+
+  if (normStatus === 'rescued') {
+    // Muted green circle with solid ring for resolved calls
+    return `
+      <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 1px 3px rgba(15,23,42,0.2));">
+        ${ring}
+        <circle cx="20" cy="20" r="13.5" fill="#ECFDF5" stroke="#15803D" stroke-width="2.2"/>
+      </svg>
+    `;
+  }
+
+  // Pending: solid urgent diamond
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
+      ${ring}
+      <path d="M20 3L36 20L20 37L4 20L20 3Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round"/>
+    </svg>
+  `;
+};
+
 const SOS_ICON_CACHE = new Map();
-const createSOSIcon = (urgency, isSelected = false) => {
-  const rounded = Math.round(urgency);
-  const key = `${rounded}-${isSelected}`;
+const createSOSIcon = (urgency, status = 'Pending', isSelected = false) => {
+  const rounded = Math.round(urgency || 0);
+  const normStatus = (status || 'Pending').toLowerCase();
+  const key = `${rounded}-${normStatus}-${isSelected}`;
   if (SOS_ICON_CACHE.has(key)) return SOS_ICON_CACHE.get(key);
 
-  const fillHex = isSelected ? '#1D4ED8' : '#DC2626';
-  const strokeHex = '#FFFFFF';
-  const size = isSelected ? 40 : 34;
+  const fillHex =
+    normStatus === 'dispatched'
+      ? '#B45309'
+      : normStatus === 'rescued'
+      ? '#15803D'
+      : '#DC2626';
+  const size = isSelected ? 40 : normStatus === 'rescued' ? 28 : 34;
+  const labelText = normStatus === 'rescued' ? '✓' : String(rounded);
+  const textColor = normStatus === 'rescued' ? '#047857' : '#FFFFFF';
+  const fontSize = isSelected ? 12 : normStatus === 'rescued' ? 12 : 11;
 
   const icon = L.divIcon({
-    className: `custom-sos-marker ${isSelected ? 'sos-selected' : ''}`,
+    className: `custom-sos-marker status-${normStatus} ${isSelected ? 'sos-selected' : ''}`,
     html: `
       <div style="width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; position: relative;">
-        <svg width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
-          <path d="M18 3L33 18L18 33L3 18L18 3Z" fill="${fillHex}" stroke="${strokeHex}" stroke-width="2.2" stroke-linejoin="round"/>
-        </svg>
-        <span style="position: absolute; color: #FFFFFF; font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums;">${rounded}</span>
+        ${buildSOSShapeSvg(normStatus, fillHex, size, isSelected)}
+        <span style="position: absolute; color: ${textColor}; font-size: ${fontSize}px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;">${labelText}</span>
       </div>
     `,
     iconSize: [size, size],
@@ -100,28 +155,39 @@ const createSOSIcon = (urgency, isSelected = false) => {
 };
 
 const SOS_CLUSTER_CACHE = new Map();
-const createSOSClusterIcon = (count, maxUrgency, hasSelected = false) => {
-  const key = `${count}-${maxUrgency >= 85}-${hasSelected}`;
+const createSOSClusterIcon = (count, dominantStatus = 'Pending', hasSelected = false) => {
+  const normStatus = (dominantStatus || 'Pending').toLowerCase();
+  const key = `${count}-${normStatus}-${hasSelected}`;
   if (SOS_CLUSTER_CACHE.has(key)) return SOS_CLUSTER_CACHE.get(key);
 
-  const fillHex = hasSelected ? '#1D4ED8' : '#B91C1C';
+  const fillHex =
+    normStatus === 'pending'
+      ? '#B91C1C'
+      : normStatus === 'dispatched'
+      ? '#B45309'
+      : '#15803D';
+  const size = 40;
+  const ring = hasSelected
+    ? `<circle cx="20" cy="20" r="19" fill="none" stroke="#1D4ED8" stroke-width="2.5"/>`
+    : '';
 
   const icon = L.divIcon({
     className: `custom-sos-cluster ${hasSelected ? 'cluster-selected' : ''}`,
     html: `
-      <div style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; position: relative;">
-        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
-          <path d="M20 2L38 20L20 38L2 20L20 2Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round"/>
+      <div style="width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; position: relative;">
+        <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
+          ${ring}
+          <path d="M20 3L37 20L20 37L3 20L20 3Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round"/>
         </svg>
-        <div style="position: absolute; color: #FFFFFF; display: flex; flex-direction: column; align-items: center; line-height: 1; font-family: 'JetBrains Mono', monospace;">
+        <div style="position: absolute; color: #FFFFFF; display: flex; flex-direction: column; align-items: center; line-height: 1; font-variant-numeric: tabular-nums;">
           <span style="font-size: 11px; font-weight: 700;">${count}</span>
           <span style="font-size: 8px; font-weight: 600;">SOS</span>
         </div>
       </div>
     `,
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-    popupAnchor: [0, -22]
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -(size / 2 + 2)]
   });
   SOS_CLUSTER_CACHE.set(key, icon);
   return icon;
@@ -194,11 +260,21 @@ function MapRecenter({ center }) {
   const lastKeyRef = useRef('');
   useEffect(() => {
     if (center && center.length >= 2) {
+      if (!isValidKamrupCoord(center[0], center[1])) {
+        console.warn('[Jaldhrishti Map] Skipped recenter to out-of-Kamrup coordinate:', center);
+        return;
+      }
       const targetZoom = center[2] || Math.max(map.getZoom(), 14);
       const key = `${center[0].toFixed(5)},${center[1].toFixed(5)},${targetZoom}`;
       if (key !== lastKeyRef.current) {
         lastKeyRef.current = key;
-        map.setView([center[0], center[1]], targetZoom, { animate: true, duration: 0.35 });
+        const reduceMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        map.setView([center[0], center[1]], targetZoom, {
+          animate: !reduceMotion,
+          duration: reduceMotion ? 0 : 0.35
+        });
       }
     }
   }, [center, map]);
@@ -263,18 +339,42 @@ function RouteFitBounds({ enabled, routeData }) {
   return null;
 }
 
-// Auto-zoom to fit all SOS markers on Authority view load
-function SOSFitBounds({ markers, enabled }) {
+// Auto-fit map bounds to Kamrup demo area and valid markers on Authority view load
+function AuthorityFitBounds({ sosMarkers, shelterMarkers, enabled }) {
   const map = useMap();
-  const hasFittedRef = useRef(false);
+  const fittedWithDataRef = useRef(false);
+  const fittedEmptyRef = useRef(false);
 
   useEffect(() => {
-    if (enabled && markers && markers.length > 0 && !hasFittedRef.current) {
-      const bounds = L.latLngBounds(markers.map((m) => [m.lat, m.lon]));
-      map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
-      hasFittedRef.current = true;
+    if (!enabled) {
+      fittedWithDataRef.current = false;
+      fittedEmptyRef.current = false;
+      return;
     }
-  }, [enabled, markers, map]);
+
+    const markerPts = [
+      ...(sosMarkers || []).map((m) => [m.lat, m.lon]),
+      ...(shelterMarkers || []).map((s) => [s.lat, s.lon])
+    ];
+
+    if (markerPts.length > 0 && !fittedWithDataRef.current) {
+      const bounds = L.latLngBounds(KAMRUP_CORE_BOUNDS);
+      markerPts.forEach((pt) => bounds.extend(pt));
+      requestAnimationFrame(() => {
+        map.invalidateSize({ pan: false });
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+      });
+      fittedWithDataRef.current = true;
+      fittedEmptyRef.current = true;
+    } else if (markerPts.length === 0 && !fittedEmptyRef.current) {
+      const bounds = L.latLngBounds(KAMRUP_CORE_BOUNDS);
+      requestAnimationFrame(() => {
+        map.invalidateSize({ pan: false });
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+      });
+      fittedEmptyRef.current = true;
+    }
+  }, [enabled, sosMarkers, shelterMarkers, map]);
 
   return null;
 }
@@ -328,18 +428,70 @@ export default React.memo(function MapViewer({
     [zonesGeoJSON?.summary]
   );
 
+  // Filter invalid/out-of-region coordinates for Authority & Citizen markers cleanly
+  const { validShelters, invalidShelters } = useMemo(() => {
+    const valid = [];
+    const invalid = [];
+    (shelters || []).forEach((s) => {
+      if (isValidKamrupCoord(s?.lat, s?.lon)) {
+        valid.push(s);
+      } else {
+        invalid.push(s);
+      }
+    });
+    return { validShelters: valid, invalidShelters: invalid };
+  }, [shelters]);
+
+  const { validSOSRequests, invalidSOSRequests } = useMemo(() => {
+    const valid = [];
+    const invalid = [];
+    (sosRequests || []).forEach((s) => {
+      if (isValidKamrupCoord(s?.lat, s?.lon)) {
+        valid.push(s);
+      } else {
+        invalid.push(s);
+      }
+    });
+    return { validSOSRequests: valid, invalidSOSRequests: invalid };
+  }, [sosRequests]);
+
+  useEffect(() => {
+    if (invalidShelters.length > 0) {
+      invalidShelters.forEach((s) => {
+        console.warn('[Jaldhrishti Map] Skipped shelter with invalid/out-of-Kamrup coordinates:', {
+          id: s?.id,
+          name: s?.name,
+          lat: s?.lat,
+          lon: s?.lon
+        });
+      });
+    }
+    if (invalidSOSRequests.length > 0) {
+      invalidSOSRequests.forEach((s) => {
+        console.warn('[Jaldhrishti Map] Skipped SOS marker with invalid/out-of-Kamrup coordinates:', {
+          id: s?.id,
+          citizen_name: s?.citizen_name,
+          lat: s?.lat,
+          lon: s?.lon
+        });
+      });
+    }
+  }, [invalidShelters, invalidSOSRequests]);
+
   // In Citizen view, show only the 2 nearest active shelters with available capacity
   const visibleShelters = useMemo(() => {
-    if (!isCitizen) return shelters || [];
+    if (!isCitizen) return validShelters;
     if (recommendedShelters && recommendedShelters.length > 0) {
-      return recommendedShelters.slice(0, 2);
+      return recommendedShelters
+        .filter((s) => isValidKamrupCoord(s?.lat, s?.lon))
+        .slice(0, 2);
     }
-    if (!shelters || shelters.length === 0) return [];
-    const activeWithSpace = shelters.filter((s) => {
+    if (validShelters.length === 0) return [];
+    const activeWithSpace = validShelters.filter((s) => {
       const avail = s.available_capacity ?? ((s.capacity || 0) - (s.current_occupancy || 0));
       return (s.status || '').toLowerCase() === 'active' && avail > 0;
     });
-    const candidates = activeWithSpace.length > 0 ? activeWithSpace : shelters;
+    const candidates = activeWithSpace.length > 0 ? activeWithSpace : validShelters;
     const refLat = userLocation?.lat ?? defaultCenter[0];
     const refLon = userLocation?.lon ?? defaultCenter[1];
     return [...candidates]
@@ -349,7 +501,7 @@ export default React.memo(function MapViewer({
         return da - db;
       })
       .slice(0, 2);
-  }, [isCitizen, shelters, recommendedShelters, userLocation]);
+  }, [isCitizen, validShelters, recommendedShelters, userLocation]);
 
   const nearestShelterId = useMemo(() => {
     if (!isCitizen || !userLocation || visibleShelters.length === 0) return null;
@@ -405,22 +557,31 @@ export default React.memo(function MapViewer({
     };
   }, [isCitizen, routeData, routeMode]);
 
-  // Cluster close SOS markers in Authority view to prevent overlapping DEMO badges
-  const sosClusters = useMemo(() => {
-    if (isCitizen || !sosRequests || sosRequests.length === 0) return [];
-    const thresholdDeg = 0.018; // ~2 km clustering radius
+  // Cluster only closely co-located SOS markers (< ~300 m) in Authority view; always render selected SOS standalone on top
+  const { selectedSOSMarker, sosClusters } = useMemo(() => {
+    if (isCitizen || validSOSRequests.length === 0) {
+      return { selectedSOSMarker: null, sosClusters: [] };
+    }
+    const selectedItem = selectedSOSId
+      ? validSOSRequests.find((s) => s.id === selectedSOSId) || null
+      : null;
+    const remaining = selectedItem
+      ? validSOSRequests.filter((s) => s.id !== selectedItem.id)
+      : validSOSRequests;
+
+    const thresholdDeg = 0.0025; // ~280 m clustering for co-located markers
     const clusters = [];
     const visited = new Set();
 
-    for (let i = 0; i < sosRequests.length; i++) {
+    for (let i = 0; i < remaining.length; i++) {
       if (visited.has(i)) continue;
-      const seed = sosRequests[i];
+      const seed = remaining[i];
       const group = [seed];
       visited.add(i);
 
-      for (let j = i + 1; j < sosRequests.length; j++) {
+      for (let j = i + 1; j < remaining.length; j++) {
         if (visited.has(j)) continue;
-        const other = sosRequests[j];
+        const other = remaining[j];
         const dist = Math.hypot(seed.lat - other.lat, seed.lon - other.lon);
         if (dist <= thresholdDeg) {
           group.push(other);
@@ -437,8 +598,8 @@ export default React.memo(function MapViewer({
         items: group
       });
     }
-    return clusters;
-  }, [isCitizen, sosRequests]);
+    return { selectedSOSMarker: selectedItem, sosClusters: clusters };
+  }, [isCitizen, validSOSRequests, selectedSOSId]);
 
   // Style function for 1 km grid zones (Authority view only): NO grid lines (outline on hover only)
   const styleZone = (feature) => {
@@ -504,7 +665,7 @@ export default React.memo(function MapViewer({
         </div>
 
         <div style="display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
-          <span style="font-size: 15px; font-weight: 800; font-family: monospace; color: #dc2626;">${props.risk_score}</span>
+          <span style="font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: #b91c1c;">${props.risk_score}</span>
           <span style="font-size: 10px; font-weight: bold; color: #475569;">/ 100 (${props.risk_level})</span>
           ${pctRank ? `<span style="font-size: 10px; font-weight: 700; color: #2563eb; background: #eff6ff; border: 1px solid #bfdbfe; padding: 1px 4px; border-radius: 4px;">${pctRank}</span>` : ''}
         </div>
@@ -553,7 +714,7 @@ export default React.memo(function MapViewer({
       <MapContainer
         center={defaultCenter}
         zoom={12}
-        minZoom={9}
+        minZoom={10}
         maxZoom={18}
         zoomControl={false}
         preferCanvas={true}
@@ -575,8 +736,12 @@ export default React.memo(function MapViewer({
         {/* Auto-fit map bounds to active route in Citizen view */}
         <RouteFitBounds enabled={isCitizen} routeData={routeData} />
 
-        {/* Zoom to fit all SOS markers on initial load in Authority view */}
-        <SOSFitBounds markers={sosRequests} enabled={!isCitizen} />
+        {/* Auto-fit Kamrup demo area and valid markers on Authority view load */}
+        <AuthorityFitBounds
+          sosMarkers={validSOSRequests}
+          shelterMarkers={validShelters}
+          enabled={!isCitizen}
+        />
 
         {/* Citizen tap-on-map handler */}
         <CitizenMapClickHandler enabled={isCitizen} onMapClick={onMapSelectLocation} />
@@ -796,16 +961,30 @@ export default React.memo(function MapViewer({
           );
         })}
 
-        {/* SOS Citizen Distress Pins (Clustered): AUTHORITY VIEW ONLY */}
-        {!isCitizen && sosClusters.map((cluster) => {
-          if (cluster.items.length === 1) {
-            const sos = cluster.items[0];
-            const isSelected = selectedSOSId === sos.id;
+        {/* SOS Citizen Distress Pins (Status-distinct & Clustered): AUTHORITY VIEW ONLY */}
+        {!isCitizen && (() => {
+          const renderSOSPin = (sos, isSelected) => {
+            const normStatus = (sos.status || 'Pending').toLowerCase();
+            const zOffset = isSelected
+              ? 1000
+              : normStatus === 'pending'
+              ? 300
+              : normStatus === 'dispatched'
+              ? 200
+              : 100;
+            const statusClass =
+              normStatus === 'pending'
+                ? 'bg-emergency-soft text-emergency-ink border-emergency-border'
+                : normStatus === 'dispatched'
+                ? 'bg-[#FFFBEB] text-[#92400E] border-[#FCD34D]'
+                : 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]';
+
             return (
               <Marker
-                key={`sos-${sos.id}`}
+                key={`sos-${sos.id}${isSelected ? '-sel' : ''}`}
                 position={[sos.lat, sos.lon]}
-                icon={createSOSIcon(sos.urgency_score, isSelected)}
+                icon={createSOSIcon(sos.urgency_score, sos.status, isSelected)}
+                zIndexOffset={zOffset}
                 eventHandlers={{
                   click: () => onSelectSOS && onSelectSOS(sos.id)
                 }}
@@ -817,19 +996,24 @@ export default React.memo(function MapViewer({
                         <LifeBuoy className="w-4 h-4 text-emergency" />
                         <span>SOS rescue #{sos.id}</span>
                       </div>
-                      <span className="px-1.5 py-0.5 text-xs font-bold rounded-control bg-emergency-soft text-emergency-ink border border-emergency-border font-mono tabular-nums">
+                      <span className="px-1.5 py-0.5 text-xs font-bold rounded-control bg-emergency-soft text-emergency-ink border border-emergency-border tabular-nums">
                         {Math.round(sos.urgency_score)}/100
                       </span>
                     </div>
                     <div className="mt-1.5 text-xs space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold border ${statusClass}`}>
+                          {sos.status}
+                        </span>
+                        <span className="text-ink-muted">{sos.priority_level || 'Distress'}</span>
+                      </div>
                       <div>
-                        Urgency score (demo): <b className="text-emergency-ink font-mono">{sos.urgency_score}/100</b>{' '}
-                        <span className="text-ink-muted">({sos.priority_level || 'Distress'})</span>
+                        Urgency score (demo): <b className="text-emergency-ink tabular-nums">{sos.urgency_score}/100</b>
                       </div>
                       <div>Water depth: <b className="text-ink">{sos.water_depth_level}</b></div>
-                      <div>People trapped: <b className="font-mono">{sos.people_count}</b></div>
+                      <div>People trapped: <b className="tabular-nums">{sos.people_count}</b></div>
                       <div>Citizen: <b>{sos.citizen_name}</b></div>
-                      <div>Phone: <span className="font-mono text-ink">{maskPhone(sos.phone)}</span></div>
+                      <div>Phone: <span className="text-ink tabular-nums">{maskPhone(sos.phone)}</span></div>
                       {sos.assigned_team && (
                         <div className="text-[#047857] font-medium">Assigned: {sos.assigned_team}</div>
                       )}
@@ -838,50 +1022,67 @@ export default React.memo(function MapViewer({
                 </Popup>
               </Marker>
             );
-          }
+          };
 
-          const maxUrgency = Math.max(...cluster.items.map((x) => x.urgency_score || 0));
-          const hasSelected = cluster.items.some((x) => x.id === selectedSOSId);
           return (
-            <Marker
-              key={`sos-cluster-${cluster.id}`}
-              position={[cluster.lat, cluster.lon]}
-              icon={createSOSClusterIcon(cluster.items.length, maxUrgency, hasSelected)}
-            >
-              <Popup className="custom-leaflet-popup">
-                <div className="p-1 font-sans text-ink max-w-[260px] space-y-2">
-                  <div className="flex items-center justify-between gap-2 border-b border-line pb-1">
-                    <span className="font-bold text-sm text-emergency-ink">
-                      {cluster.items.length} nearby SOS calls
-                    </span>
-                  </div>
-                  <div className="space-y-2 max-h-48 overflow-y-auto">
-                    {cluster.items.map((sos) => (
-                      <div
-                        key={sos.id}
-                        onClick={() => onSelectSOS && onSelectSOS(sos.id)}
-                        className={`text-xs border-b border-line pb-1.5 last:border-b-0 last:pb-0 cursor-pointer p-1.5 rounded-control transition-colors ${
-                          selectedSOSId === sos.id ? 'bg-brand-soft' : 'hover:bg-canvas'
-                        }`}
-                      >
-                        <div className="font-bold text-ink flex items-center justify-between gap-2">
-                          <span className="truncate">#{sos.id} · {sos.citizen_name}</span>
-                          <span className="text-emergency-ink font-mono shrink-0">({Math.round(sos.urgency_score)})</span>
+            <>
+              {sosClusters.map((cluster) => {
+                if (cluster.items.length === 1) {
+                  const sos = cluster.items[0];
+                  return renderSOSPin(sos, selectedSOSId === sos.id);
+                }
+
+                const dominantStatus = cluster.items.some((x) => (x.status || '').toLowerCase() === 'pending')
+                  ? 'Pending'
+                  : cluster.items.some((x) => (x.status || '').toLowerCase() === 'dispatched')
+                  ? 'Dispatched'
+                  : 'Rescued';
+
+                return (
+                  <Marker
+                    key={`sos-cluster-${cluster.id}`}
+                    position={[cluster.lat, cluster.lon]}
+                    icon={createSOSClusterIcon(cluster.items.length, dominantStatus, false)}
+                    zIndexOffset={dominantStatus === 'Pending' ? 280 : dominantStatus === 'Dispatched' ? 180 : 80}
+                  >
+                    <Popup className="custom-leaflet-popup">
+                      <div className="p-1 font-sans text-ink max-w-[260px] space-y-2">
+                        <div className="flex items-center justify-between gap-2 border-b border-line pb-1">
+                          <span className="font-bold text-sm text-emergency-ink">
+                            {cluster.items.length} nearby SOS calls
+                          </span>
                         </div>
-                        <div className="text-ink-muted">
-                          Water: <b className="text-ink">{sos.water_depth_level}</b> · People: <b className="text-ink">{sos.people_count}</b>
-                        </div>
-                        <div className="text-ink-muted">
-                          Phone: <span className="font-mono">{maskPhone(sos.phone)}</span>
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                          {cluster.items.map((sos) => (
+                            <div
+                              key={sos.id}
+                              onClick={() => onSelectSOS && onSelectSOS(sos.id)}
+                              className={`text-xs border-b border-line pb-1.5 last:border-b-0 last:pb-0 cursor-pointer p-1.5 rounded-control transition-colors ${
+                                selectedSOSId === sos.id ? 'bg-brand-soft' : 'hover:bg-canvas'
+                              }`}
+                            >
+                              <div className="font-bold text-ink flex items-center justify-between gap-2">
+                                <span className="truncate">#{sos.id} · {sos.citizen_name}</span>
+                                <span className="text-emergency-ink tabular-nums shrink-0">({Math.round(sos.urgency_score)})</span>
+                              </div>
+                              <div className="text-ink-muted">
+                                {sos.status} · <b className="text-ink">{sos.water_depth_level}</b> · People: <b className="text-ink tabular-nums">{sos.people_count}</b>
+                              </div>
+                              <div className="text-ink-muted tabular-nums">
+                                Phone: {maskPhone(sos.phone)}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              </Popup>
-            </Marker>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+              {selectedSOSMarker && renderSOSPin(selectedSOSMarker, true)}
+            </>
           );
-        })}
+        })()}
       </MapContainer>
 
       {/* CITIZEN VIEW: Single non-overlapping tap hint when no location selected yet */}
@@ -1063,10 +1264,28 @@ export default React.memo(function MapViewer({
               </div>
 
               {/* Marker note */}
-              <div className="pt-2 border-t border-line text-xs text-ink-muted space-y-1">
-                <div className="font-semibold text-ink">SOS markers</div>
+              <div className="pt-2 border-t border-line text-xs text-ink-muted space-y-1.5">
+                <div className="font-semibold text-ink">Map markers</div>
+                <div className="grid grid-cols-2 gap-1.5 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-block w-2.5 h-2.5 rotate-45 bg-emergency shrink-0" aria-hidden="true"></span>
+                    <span className="text-ink">Pending SOS</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-moderate shrink-0" aria-hidden="true"></span>
+                    <span className="text-ink">Dispatched SOS</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#ECFDF5] border-2 border-safe shrink-0" aria-hidden="true"></span>
+                    <span className="text-ink">Rescued SOS</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-block w-2.5 h-2.5 bg-brand shrink-0" aria-hidden="true"></span>
+                    <span className="text-ink">Relief shelter</span>
+                  </div>
+                </div>
                 <p className="leading-snug">
-                  Diamond number = <b>Urgency score (0–100)</b> from water depth, vulnerabilities, and zone severity.
+                  Numbers show urgency score (0–100) from depth, needs, and zone severity.
                 </p>
               </div>
 
