@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Pane, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
-import { PROVENANCE_BADGE, getRiskToken, getVerificationToken } from '../tokens/statusTokens';
+import { PROVENANCE_BADGE, CITIZEN_RISK_RAMP, getCitizenRampToken, getRiskToken, getVerificationToken } from '../tokens/statusTokens';
 
 // Fix Leaflet's default icon missing in React bundlers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -13,33 +13,58 @@ L.Icon.Default.mergeOptions({
 });
 
 // Unified geometric SVG marker helpers (distinct shapes: shelter pentagon, user pin, SOS triangle-shield)
-const buildShelterSvg = (fillHex) => `
-  <div style="width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;">
-    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 4px rgba(15,23,42,0.28));">
-      <path d="M16 3L28 13V26C28 27.6569 26.6569 29 25 29H7C5.34315 29 4 27.6569 4 26V13L16 3Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
-      <path d="M16 12V22M11 17H21" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+const buildShelterSvg = (fillHex, isUnverified = false) => `
+  <div style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
+    <svg width="34" height="34" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 4px rgba(15,23,42,0.28));">
+      ${
+        isUnverified
+          ? '<path d="M18 2L32 13.5V29C32 31.2 30.2 33 28 33H8C5.8 33 4 31.2 4 29V13.5L18 2Z" fill="none" stroke="#334155" stroke-width="1.8" stroke-dasharray="3.2 2.2" stroke-linejoin="round"/>'
+          : ''
+      }
+      <path d="M18 5L30 15V28C30 29.6569 28.6569 31 27 31H9C7.34315 31 6 29.6569 6 28V15L18 5Z" fill="${fillHex}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M18 14V24M13 19H23" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
     </svg>
   </div>
 `;
 
 const SHELTER_ICON_NEAREST = L.divIcon({
   className: 'custom-shelter-marker',
-  html: buildShelterSvg('#15803D'),
-  iconSize: [34, 34],
-  iconAnchor: [17, 29],
+  html: buildShelterSvg('#15803D', false),
+  iconSize: [36, 36],
+  iconAnchor: [18, 30],
+  popupAnchor: [0, -28]
+});
+
+const SHELTER_ICON_NEAREST_UNVERIFIED = L.divIcon({
+  className: 'custom-shelter-marker shelter-unverified',
+  html: buildShelterSvg('#15803D', true),
+  iconSize: [36, 36],
+  iconAnchor: [18, 30],
   popupAnchor: [0, -28]
 });
 
 const SHELTER_ICON_DEFAULT = L.divIcon({
   className: 'custom-shelter-marker',
-  html: buildShelterSvg('#1D4ED8'),
-  iconSize: [34, 34],
-  iconAnchor: [17, 29],
+  html: buildShelterSvg('#1D4ED8', false),
+  iconSize: [36, 36],
+  iconAnchor: [18, 30],
   popupAnchor: [0, -28]
 });
 
-const createShelterIcon = (isNearest = false) =>
-  isNearest ? SHELTER_ICON_NEAREST : SHELTER_ICON_DEFAULT;
+const SHELTER_ICON_DEFAULT_UNVERIFIED = L.divIcon({
+  className: 'custom-shelter-marker shelter-unverified',
+  html: buildShelterSvg('#1D4ED8', true),
+  iconSize: [36, 36],
+  iconAnchor: [18, 30],
+  popupAnchor: [0, -28]
+});
+
+const createShelterIcon = (isNearest = false, isUnverified = false) => {
+  if (isNearest) {
+    return isUnverified ? SHELTER_ICON_NEAREST_UNVERIFIED : SHELTER_ICON_NEAREST;
+  }
+  return isUnverified ? SHELTER_ICON_DEFAULT_UNVERIFIED : SHELTER_ICON_DEFAULT;
+};
 
 const USER_LOCATION_ICON = L.divIcon({
   className: 'custom-user-marker',
@@ -474,6 +499,8 @@ export default React.memo(function MapViewer({
   const geoJsonRef = useRef(null);
   const isCitizen = viewMode === 'citizen';
   const [isLegendExpanded, setIsLegendExpanded] = useState(false);
+  const [showCitizenRiskLayer, setShowCitizenRiskLayer] = useState(true);
+  const citizenLayerStartRef = useRef(null);
 
   const highlightedZoneSet = useMemo(
     () => new Set(aiHighlights?.zoneIds || []),
@@ -488,6 +515,26 @@ export default React.memo(function MapViewer({
     () => JSON.stringify(zonesGeoJSON?.summary || {}) + '|' + (aiHighlights?.zoneIds || []).join(','),
     [zonesGeoJSON?.summary, aiHighlights]
   );
+
+  // Record render start right before Citizen GeoJSON commits and measure after browser paint frame
+  useMemo(() => {
+    if (isCitizen && showCitizenRiskLayer && zonesGeoJSON?.features?.length) {
+      citizenLayerStartRef.current = performance.now();
+    }
+  }, [isCitizen, showCitizenRiskLayer, zonesGeoJSON, zonesKey]);
+
+  useEffect(() => {
+    if (!isCitizen || !showCitizenRiskLayer || !zonesGeoJSON?.features?.length) return;
+    const t0 = citizenLayerStartRef.current;
+    if (t0 == null) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const elapsedMs = performance.now() - t0;
+      console.info(
+        `[Jaldhrishti Map] Citizen susceptibility layer rendered in ${elapsedMs.toFixed(1)} ms (${zonesGeoJSON.features.length} zones)`
+      );
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isCitizen, showCitizenRiskLayer, zonesGeoJSON, zonesKey]);
 
   // Filter invalid/out-of-region coordinates for Authority & Citizen markers cleanly
   const { validShelters, invalidShelters } = useMemo(() => {
@@ -699,6 +746,19 @@ export default React.memo(function MapViewer({
     };
   };
 
+  // Citizen View: low-opacity colour-blind-safe 4-step susceptibility layer underneath markers
+  const styleCitizenZone = (feature) => {
+    const score = Number(feature?.properties?.risk_score ?? 0);
+    const tok = getCitizenRampToken(score);
+    return {
+      stroke: false,
+      fill: true,
+      fillColor: tok.fillHex,
+      fillOpacity: tok.fillOpacity,
+      interactive: false
+    };
+  };
+
   // Interactions on each zone polygon (Authority view only): Outline ONLY on hover
   const onEachZone = (feature, layer) => {
     layer.on({
@@ -827,6 +887,18 @@ export default React.memo(function MapViewer({
         {/* Citizen tap-on-map handler */}
         <CitizenMapClickHandler enabled={isCitizen} onMapClick={onMapSelectLocation} />
 
+        {/* CITIZEN VIEW: Colour-blind-safe 4-step modelled susceptibility layer underneath markers */}
+        {isCitizen && showCitizenRiskLayer && zonesGeoJSON && (
+          <Pane name="citizen-risk-pane" style={{ zIndex: 250, pointerEvents: 'none' }}>
+            <GeoJSON
+              key={`citizen-${zonesKey}`}
+              data={zonesGeoJSON}
+              style={styleCitizenZone}
+              interactive={false}
+            />
+          </Pane>
+        )}
+
         {/* CITIZEN VIEW: Soft, low-opacity risk color around user's area (no grid lines) */}
         {isCitizen && userLocation && (
           <>
@@ -949,7 +1021,11 @@ export default React.memo(function MapViewer({
           const isNearest = Boolean(hasCitizenLocation && shelter.id === nearestShelterId);
           const isSelectedCitizenShelter = Boolean(hasCitizenLocation && shelter.id === activeCitizenShelterId);
           const isAiHighlightedShelter = Boolean(!isCitizen && shelter.name && highlightedShelterSet.has(shelter.name.toLowerCase()));
-          const vTok = getVerificationToken(shelter.data_status);
+          const verificationFlag = shelter.data_status || shelter.verification_status;
+          const isUnverifiedOutline = Boolean(
+            verificationFlag && verificationFlag.toLowerCase() !== 'verified'
+          );
+          const vTok = getVerificationToken(verificationFlag);
 
           // Keep permanent label inward from map edges
           let tooltipDir = 'top';
@@ -971,7 +1047,10 @@ export default React.memo(function MapViewer({
             <Marker
               key={`shelter-${shelter.id}`}
               position={[shelter.lat, shelter.lon]}
-              icon={createShelterIcon(isSelectedCitizenShelter || isNearest || isAiHighlightedShelter)}
+              icon={createShelterIcon(
+                isSelectedCitizenShelter || isNearest || isAiHighlightedShelter,
+                isUnverifiedOutline
+              )}
               zIndexOffset={isAiHighlightedShelter ? 900 : 400}
             >
               {isAiHighlightedShelter && (
@@ -1031,14 +1110,19 @@ export default React.memo(function MapViewer({
                     )}
                   </div>
                   <div className="mt-2 space-y-1 text-xs">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span>Available space: <b>{shelter.available_capacity} beds</b></span>
-                      <span className={`px-1.5 py-0.5 rounded-control text-xs font-medium ${PROVENANCE_BADGE.demo}`}>
-                        Capacity is demo data
-                      </span>
+                    <div>
+                      Capacity: <b>{shelter.available_capacity} beds†</b>
                     </div>
-                    <div>Status: <span className="font-semibold text-[#047857]">{shelter.status}</span></div>
-                    <div>National emergency: <a href="tel:112" className="text-brand underline font-semibold">112</a></div>
+                    {(shelter.data_status || '').toLowerCase() === 'verified' &&
+                      Boolean(
+                        shelter.verification_source ||
+                          validShelters.find((s) => s.id === shelter.id)?.verification_source
+                      ) && (
+                        <div>
+                          Status: <span className="font-semibold text-[#047857]">{shelter.status}</span>
+                        </div>
+                      )}
+                    <div>Emergency: <a href="tel:112" className="text-brand underline font-semibold">112</a></div>
                   </div>
                   {!isCitizen && onSetRouteEnd && (
                     <button
@@ -1181,42 +1265,96 @@ export default React.memo(function MapViewer({
 
       {/* CITIZEN VIEW: Single non-overlapping tap hint when no location selected yet */}
       {isCitizen && !userLocation && !isSOSOpen && (
-        <div className="absolute top-3 inset-x-3 z-[1000] flex justify-center pointer-events-none">
+        <div className="absolute top-12 sm:top-3 inset-x-3 z-[1000] flex justify-center pointer-events-none">
           <div className="max-w-full bg-surface border border-line rounded-panel px-3.5 py-1.5 shadow-surface text-xs sm:text-sm text-ink font-medium text-center leading-snug">
-            Tap anywhere on the map to mark your location
+            Tap map to set location
           </div>
         </div>
       )}
 
-      {/* CITIZEN VIEW: Simulated Weather Pill (only when a simulation is active) */}
-      {isCitizen && activeScenario?.isSimulated && (
-        <div className={`absolute top-3 right-3 z-[1000] rounded-control px-3 py-1.5 shadow-surface text-xs font-semibold ${PROVENANCE_BADGE.simulated}`}>
-          Simulated: {activeScenario.name}
+      {/* CITIZEN VIEW: Top-Right Susceptibility Layer Toggle + Simulated Badge */}
+      {isCitizen && (
+        <div className="absolute top-3 right-3 z-[1000] flex flex-col items-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowCitizenRiskLayer((prev) => !prev)}
+            aria-pressed={showCitizenRiskLayer}
+            className={`inline-flex items-center gap-1.5 rounded-panel px-2.5 py-1.5 shadow-surface text-xs font-medium border transition-colors ${
+              showCitizenRiskLayer
+                ? 'bg-surface text-ink border-line hover:bg-subtle'
+                : 'bg-canvas text-ink-muted border-line hover:text-ink'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 text-brand shrink-0" />
+            <span>Susceptibility layer</span>
+            <span
+              className={`inline-block w-1.5 h-1.5 rounded-full ${
+                showCitizenRiskLayer ? 'bg-brand' : 'bg-ink-muted/40'
+              }`}
+            />
+          </button>
+          {activeScenario?.isSimulated && (
+            <div className={`rounded-control px-3 py-1 shadow-surface text-xs font-semibold ${PROVENANCE_BADGE.simulated}`}>
+              Simulated: {activeScenario.name}
+            </div>
+          )}
         </div>
       )}
 
-      {/* CITIZEN VIEW: Route Legend when a route is shown */}
-      {isCitizen && citizenRouteDisplay && (
-        <div className="absolute bottom-2.5 left-2.5 z-[1000] bg-surface border border-line rounded-panel px-3 py-2.5 shadow-surface text-xs text-ink space-y-1.5 max-w-[240px]">
-          <div className="font-semibold text-ink text-xs border-b border-line pb-1">
-            Route legend
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block w-5 h-1.5 rounded-control bg-safe shrink-0"></span>
-            <span>Safe route <span className="text-ink-muted">(lower modelled risk)</span></span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block w-5 border-t-[3px] border-dashed border-brand shrink-0"></span>
-            <span>Shortest route</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block w-5 border-t-2 border-dashed border-ink-muted shrink-0"></span>
-            <span>Access connector</span>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-ink-muted">
-            <span className="inline-block w-5 text-center font-bold text-safe shrink-0">▲</span>
-            <span>Travel direction</span>
-          </div>
+      {/* CITIZEN VIEW: Bottom-Left Modelled Susceptibility Legend & Route Legend */}
+      {isCitizen && (showCitizenRiskLayer || citizenRouteDisplay) && (
+        <div className="absolute bottom-2.5 left-2.5 z-[1000] bg-surface/95 backdrop-blur-sm border border-line rounded-panel px-2.5 py-2 shadow-surface text-xs text-ink space-y-2 max-w-[192px] sm:max-w-[240px]">
+          {showCitizenRiskLayer && (
+            <div className="space-y-1.5">
+              <div className="font-semibold text-ink text-xs border-b border-line pb-1">
+                Modelled susceptibility
+              </div>
+              <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
+                {CITIZEN_RISK_RAMP.map((band) => (
+                  <div key={band.key} className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="inline-block w-3 h-3 rounded-sm border border-ink/20 shrink-0"
+                      style={{ backgroundColor: band.fillHex }}
+                    />
+                    <span className="text-[11px] text-ink truncate">{band.label}</span>
+                  </div>
+                ))}
+              </div>
+              {visibleShelters.some((s) => {
+                const flag = s.data_status || s.verification_status;
+                return Boolean(flag && flag.toLowerCase() !== 'verified');
+              }) && (
+                <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-ink-muted">
+                  <span className="inline-block w-3 h-3 rounded-sm border border-dashed border-slate-600 bg-brand/15 shrink-0" />
+                  <span className="truncate">Unverified shelter</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {citizenRouteDisplay && (
+            <div className={`space-y-1.5 ${showCitizenRiskLayer ? 'border-t border-line pt-1.5' : ''}`}>
+              <div className="font-semibold text-ink text-xs border-b border-line pb-1">
+                Route legend
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-5 h-1.5 rounded-control bg-safe shrink-0"></span>
+                <span>Lower-risk route</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-5 border-t-[3px] border-dashed border-brand shrink-0"></span>
+                <span>Shortest</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-5 border-t-2 border-dashed border-ink-muted shrink-0"></span>
+                <span>Connector</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-ink-muted">
+                <span className="inline-block w-5 text-center font-bold text-safe shrink-0">▲</span>
+                <span>Direction</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

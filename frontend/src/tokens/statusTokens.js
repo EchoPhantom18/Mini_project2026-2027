@@ -85,3 +85,57 @@ export function getVerificationToken(status) {
     iconBgClass: 'bg-[#E9EEF3] text-[#334155]',
   };
 }
+
+/**
+ * ColorBrewer 4-class YlOrBr sequential ramp (color-blind safe, non-Tailwind default)
+ * used for the Citizen modelled susceptibility map layer and landmark band dots.
+ */
+export const CITIZEN_RISK_RAMP = [
+  {
+    key: 'low',
+    label: 'Low',
+    fillHex: '#FFF7BC',
+    dotHex: '#FFF7BC',
+    dotBorderHex: '#CA8A04',
+    fillOpacity: 0.24,
+  },
+  {
+    key: 'moderate',
+    label: 'Moderate',
+    fillHex: '#FEC44F',
+    dotHex: '#FEC44F',
+    dotBorderHex: '#B45309',
+    fillOpacity: 0.32,
+  },
+  {
+    key: 'high',
+    label: 'High',
+    fillHex: '#D95F0E',
+    dotHex: '#D95F0E',
+    dotBorderHex: '#9A3412',
+    fillOpacity: 0.40,
+  },
+  {
+    key: 'severe',
+    label: 'Severe',
+    fillHex: '#993404',
+    dotHex: '#993404',
+    dotBorderHex: '#7C2D12',
+    fillOpacity: 0.48,
+  },
+];
+
+export function getCitizenRampToken(scoreOrLevel) {
+  if (typeof scoreOrLevel === 'string') {
+    const k = scoreOrLevel.toLowerCase();
+    if (k === 'critical' || k === 'severe') return CITIZEN_RISK_RAMP[3];
+    if (k === 'high') return CITIZEN_RISK_RAMP[2];
+    if (k === 'moderate') return CITIZEN_RISK_RAMP[1];
+    return CITIZEN_RISK_RAMP[0];
+  }
+  const score = Number(scoreOrLevel) || 0;
+  if (score >= 75) return CITIZEN_RISK_RAMP[3];
+  if (score >= 50) return CITIZEN_RISK_RAMP[2];
+  if (score >= 25) return CITIZEN_RISK_RAMP[1];
+  return CITIZEN_RISK_RAMP[0];
+}

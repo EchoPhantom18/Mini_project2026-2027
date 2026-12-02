@@ -18,7 +18,8 @@ import {
   fetchSOSTriage,
   updateSOSStatus,
   fetchSimulationPresets,
-  runSimulation
+  runSimulation,
+  fetchVerificationSummary
 } from './api';
 
 // Haversine distance in km
@@ -143,8 +144,9 @@ export default function App() {
   const [shelterLoading, setShelterLoading] = useState(false);
   const [shelterRecommendations, setShelterRecommendations] = useState(null);
 
-  // Authority state
+  // Authority & verification summary state
   const [triageData, setTriageData] = useState(null);
+  const [verificationSummary, setVerificationSummary] = useState(null);
   const [triageLoading, setTriageLoading] = useState(false);
   const [simulationPresets, setSimulationPresets] = useState([]);
   const [simulationResult, setSimulationResult] = useState(null);
@@ -209,11 +211,12 @@ export default function App() {
         const h = await fetchHealth().catch(() => null);
         setHealth(h);
 
-        const [zones, sList, triage, presets] = await Promise.all([
+        const [zones, sList, triage, presets, verSummary] = await Promise.all([
           fetchZones('Kamrup Metropolitan').catch(() => null),
           fetchShelters('Kamrup Metropolitan').catch(() => []),
           fetchSOSTriage().catch(() => null),
-          fetchSimulationPresets().catch(() => [])
+          fetchSimulationPresets().catch(() => []),
+          fetchVerificationSummary('shelter', 'Kamrup Metropolitan').catch(() => null)
         ]);
 
         if (zones) {
@@ -226,6 +229,7 @@ export default function App() {
           setSosRequests(triage.queue || []);
         }
         setSimulationPresets(presets || []);
+        setVerificationSummary(verSummary);
       } catch (err) {
         console.error('Initial platform load error:', err);
       }
@@ -263,7 +267,7 @@ export default function App() {
     setLocationError('');
     if (!navigator.geolocation) {
       setLocationError(
-        'Location is not supported by your browser. Please tap anywhere on the map or pick a place below.'
+        'GPS unavailable. Tap map or pick a landmark.'
       );
       return;
     }
@@ -276,7 +280,7 @@ export default function App() {
         const distFromGuwahati = distanceKm(latitude, longitude, 26.15, 91.75);
         if (distFromGuwahati > 80) {
           setLocationError(
-            'Your GPS is outside the Guwahati demo area. Please tap on the map or pick a Guwahati place below.'
+            'Outside Guwahati demo area. Tap map or pick a landmark.'
           );
           return;
         }
@@ -285,14 +289,14 @@ export default function App() {
       () => {
         setLocationLoading(false);
         setLocationError(
-          'Could not get your GPS location. Please tap anywhere on the map or pick a place below.'
+          'Could not detect GPS. Tap map or pick a landmark.'
         );
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
-  // Step 2 -> Step 3: Find nearest safe shelters
+  // Step 2 -> Step 3: Find nearest shelters
   const handleFindCitizenShelters = async () => {
     if (!userLocation) return;
     setShelterLoading(true);
@@ -315,7 +319,7 @@ export default function App() {
       );
       setShelterRecommendations(res);
 
-      // Automatically show safe route for top shelter if available
+      // Automatically show lower-risk route for top shelter if available
       const top = res.recommended_shelters?.[0];
       if (top) {
         try {
@@ -335,26 +339,26 @@ export default function App() {
         } catch (routeErr) {
           setRouteData(null);
           setRouteError(
-            routeErr?.message || 'No mapped road route found between your location and this shelter.'
+            routeErr?.message || 'No road route found to this shelter.'
           );
         }
       }
       setCitizenStep(3);
     } catch {
       setShelterError(
-        'Could not check shelters right now. Please try again in a moment.'
+        'Could not load shelters. Try again.'
       );
     } finally {
       setShelterLoading(false);
     }
   };
 
-  // Step 3: Show safe or shortest route for chosen shelter
+  // Step 3: Show lower-risk or shortest route for chosen shelter
   const handleShowCitizenRoute = async (shelter, mode) => {
     if (!userLocation || !shelter) return;
     setRouteError('');
 
-    // Fast low-bandwidth toggle when both safe & shortest paths are already loaded for this shelter
+    // Fast low-bandwidth toggle when both paths are already loaded for this shelter
     const sameOrigin =
       routeData?.start &&
       Math.abs(routeData.start.lat - userLocation.lat) < 1e-5 &&
@@ -388,7 +392,7 @@ export default function App() {
     } catch (err) {
       setRouteData(null);
       setRouteError(
-        err?.message || 'Could not find a mapped road route to this shelter. Try the 2nd shelter or check nearby roads.'
+        err?.message || 'No road route found. Try the next shelter.'
       );
     } finally {
       setRoutingLoading(false);
@@ -660,7 +664,7 @@ export default function App() {
       {/* Main Workspace Layout */}
       <div className="flex flex-col-reverse sm:flex-row flex-1 w-full min-w-0 max-w-full relative overflow-hidden">
         {/* Left / Bottom Control Panel */}
-        <div className={`w-full min-w-0 max-w-full overflow-hidden ${activeTab === 'authority' ? 'sm:w-[420px]' : 'sm:w-[420px] lg:w-[460px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
+        <div className={`w-full min-w-0 max-w-full overflow-hidden ${activeTab === 'authority' ? 'sm:w-[420px]' : 'sm:w-[380px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
           {activeTab === 'citizen' ? (
             <CitizenPanel
               step={citizenStep}
@@ -671,6 +675,10 @@ export default function App() {
               onUseCurrentLocation={handleUseCurrentLocation}
               onSelectPlace={handleSelectCitizenLocation}
               userAreaRisk={userAreaRisk}
+              zonesGeoJSON={zonesGeoJSON}
+              zonesSummary={zonesGeoJSON?.summary}
+              shelters={shelters}
+              verificationSummary={verificationSummary}
               onFindShelters={handleFindCitizenShelters}
               shelterRecommendations={shelterRecommendations}
               shelterIndex={shelterIndex}

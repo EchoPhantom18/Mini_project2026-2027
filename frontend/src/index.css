@@ -78,7 +78,11 @@
   font-family: 'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, sans-serif;
 }
 
-.citizen-muted-map .leaflet-tile-pane,
+.citizen-muted-map .leaflet-tile-pane {
+  opacity: 0.78;
+  filter: grayscale(62%) saturate(42%) contrast(95%) brightness(1.05);
+}
+
 .authority-muted-map .leaflet-tile-pane {
   opacity: 0.9;
   filter: grayscale(35%) saturate(65%) contrast(96%) brightness(1.03);
