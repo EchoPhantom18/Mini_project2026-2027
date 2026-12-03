@@ -128,7 +128,9 @@ class SOSRequest(Base):
     has_medical_emergency = Column(Boolean, default=False, nullable=False)
     water_depth_level = Column(String(32), nullable=False)  # Ankle, Knee, Waist, Chest, Submerged
     urgency_score = Column(Float, default=0.0, nullable=False, index=True)  # 0.0 to 100.0
-    status = Column(String(32), default="Pending", nullable=False, index=True)  # Pending, Dispatched, Rescued, Cancelled
+    status = Column(String(32), default="Received", nullable=False, index=True)  # Received, Acknowledged, Team assigned (demo), En route (demo), Resolved
+    reference_code = Column(String(24), unique=True, nullable=True, index=True)
+    updated_by = Column(String(64), nullable=True)
     assigned_team = Column(String(64), nullable=True)
     estimated_eta_min = Column(Integer, nullable=True)
     notes = Column(Text, nullable=True)
@@ -138,10 +140,17 @@ class SOSRequest(Base):
 
     # Relationships
     zone = relationship("Zone", back_populates="sos_requests")
+    history = relationship(
+        "SOSStatusHistory",
+        back_populates="sos_request",
+        order_by="SOSStatusHistory.changed_at.asc(), SOSStatusHistory.id.asc()",
+        cascade="all, delete-orphan"
+    )
 
     def to_dict(self):
         return {
             "id": self.id,
+            "reference_code": self.reference_code,
             "citizen_name": self.citizen_name,
             "phone": self.phone,
             "lat": self.lat,
@@ -154,12 +163,44 @@ class SOSRequest(Base):
             "water_depth_level": self.water_depth_level,
             "urgency_score": round(self.urgency_score, 1),
             "status": self.status,
+            "updated_by": self.updated_by,
             "assigned_team": self.assigned_team,
             "estimated_eta_min": self.estimated_eta_min,
             "notes": self.notes,
             "is_simulated": self.is_simulated,
             "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "timeline": [h.to_dict() for h in (self.history or [])]
+        }
+
+
+class SOSStatusHistory(Base):
+    """Append-only transition history for citizen SOS demo requests."""
+    __tablename__ = "sos_status_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    sos_id = Column(Integer, ForeignKey("sos_requests.id"), nullable=False, index=True)
+    from_status = Column(String(32), nullable=True)
+    to_status = Column(String(32), nullable=False)
+    changed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_by = Column(String(64), nullable=False)
+    assigned_team = Column(String(64), nullable=True)
+    estimated_eta_min = Column(Integer, nullable=True)
+    note = Column(Text, nullable=True)
+
+    sos_request = relationship("SOSRequest", back_populates="history")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "sos_id": self.sos_id,
+            "from_status": self.from_status,
+            "to_status": self.to_status,
+            "changed_at": self.changed_at.isoformat() if self.changed_at else None,
+            "updated_by": self.updated_by,
+            "assigned_team": self.assigned_team,
+            "estimated_eta_min": self.estimated_eta_min,
+            "note": self.note
         }
 
 

@@ -232,7 +232,9 @@ def run_flood_simulation(
             })
 
     # 7. SOS Urgency Impact Assessment
-    sos_records = db.query(SOSRequest).filter(SOSRequest.status == "Pending").all()
+    sos_records = db.query(SOSRequest).filter(
+        SOSRequest.status.in_(["Received", "Acknowledged", "Pending"])
+    ).all()
     sos_urgency_increases = 0
     for req in sos_records:
         sim_z_risk = sim_scores.get(req.zone_id, 15.0)

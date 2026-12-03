@@ -25,7 +25,8 @@ import {
   Bot,
   History,
   X,
-  RotateCcw
+  RotateCcw,
+  Loader2
 } from 'lucide-react';
 import AIAssistantPanel from './AIAssistantPanel';
 import {
@@ -35,7 +36,7 @@ import {
   fetchShelters,
   DEFAULT_AUTHORITY_KEY
 } from '../api';
-import { PROVENANCE_BADGE, getRiskToken, getVerificationToken } from '../tokens/statusTokens';
+import { PROVENANCE_BADGE, getRiskToken, getVerificationToken, getSosStageToken } from '../tokens/statusTokens';
 
 function maskPhone(phone) {
   if (!phone) return '+91-98xxx-xxx00';
@@ -147,10 +148,19 @@ export default function AuthorityPanel({
   const activeTeams = teams && teams.length > 0 ? teams : DEMO_TEAMS;
 
   // SOS Queue filters & search
-  const [statusFilter, setStatusFilter] = useState('Pending'); // 'Pending' | 'Dispatched' | 'Rescued' | 'all'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'open' | 'active_team' | 'resolved' | 'all'
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInputRef = useRef(null);
+
+  // SOS lifecycle update state
+  const [sosUpdatedBy, setSosUpdatedBy] = useState('Duty Officer');
+  const [sosUpdateLoading, setSosUpdateLoading] = useState(false);
+  const [sosUpdateError, setSosUpdateError] = useState('');
+
+  useEffect(() => {
+    setSosUpdateError('');
+  }, [selectedSOSId]);
 
   useEffect(() => {
     if (isSearchOpen && searchInputRef.current) {
@@ -347,14 +357,16 @@ export default function AuthorityPanel({
     const sorted = [...rawQueue].sort((a, b) => (b.urgency_score || 0) - (a.urgency_score || 0));
 
     return sorted.filter((item) => {
-      // 1. Status Filter
-      if (statusFilter !== 'all' && item.status.toLowerCase() !== statusFilter.toLowerCase()) {
-        return false;
+      // 1. Status Filter (grouped by lifecycle category)
+      if (statusFilter !== 'all') {
+        const cat = getSosStageToken(item.status).category;
+        if (cat !== statusFilter) return false;
       }
       // 2. Search Query Filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const nameMatch = item.citizen_name?.toLowerCase().includes(q);
+        const refMatch = item.reference_code?.toLowerCase().includes(q);
         const noteMatch = (item.notes || item.message || '')?.toLowerCase().includes(q);
         const phoneMatch = item.phone?.toLowerCase().includes(q);
         const waterMatch = item.water_depth_level?.toLowerCase().includes(q);
@@ -362,7 +374,7 @@ export default function AuthorityPanel({
           (item.has_medical_emergency && 'medical'.includes(q)) ||
           (item.has_elderly && 'elderly'.includes(q)) ||
           (item.has_infants && 'infant'.includes(q));
-        if (!nameMatch && !noteMatch && !phoneMatch && !waterMatch && !specialMatch) {
+        if (!nameMatch && !refMatch && !noteMatch && !phoneMatch && !waterMatch && !specialMatch) {
           return false;
         }
       }
@@ -375,9 +387,9 @@ export default function AuthorityPanel({
     const queue = triageData?.queue || [];
     return {
       all: queue.length,
-      pending: queue.filter((x) => x.status?.toLowerCase() === 'pending').length,
-      dispatched: queue.filter((x) => x.status?.toLowerCase() === 'dispatched').length,
-      rescued: queue.filter((x) => x.status?.toLowerCase() === 'rescued').length
+      open: queue.filter((x) => getSosStageToken(x.status).category === 'open').length,
+      active_team: queue.filter((x) => getSosStageToken(x.status).category === 'active_team').length,
+      resolved: queue.filter((x) => getSosStageToken(x.status).category === 'resolved').length
     };
   }, [triageData?.queue]);
 
@@ -393,9 +405,33 @@ export default function AuthorityPanel({
     if (onPanToLocation) onPanToLocation(item.lat, item.lon, 15);
   };
 
+  // Run a validated SOS lifecycle transition against backend PATCH endpoint
+  const runSosTransition = async (item, nextStatus, extra = {}) => {
+    if (!item || !onUpdateSOSStatus) return false;
+    setSosUpdateLoading(true);
+    setSosUpdateError('');
+    try {
+      const actor = sosUpdatedBy.trim() || 'Duty Officer';
+      await onUpdateSOSStatus(item.id, {
+        status: nextStatus,
+        updated_by: actor,
+        ...extra
+      });
+      setToastMessage(`SOS #${item.id} updated to ${nextStatus}`);
+      setTimeout(() => setToastMessage(''), 3500);
+      return true;
+    } catch (err) {
+      setSosUpdateError(err?.message || 'Failed to update SOS status.');
+      return false;
+    } finally {
+      setSosUpdateLoading(false);
+    }
+  };
+
   // Open dispatch modal for specific SOS
   const handleOpenDispatch = (item) => {
     setTargetSOS(item);
+    setSosUpdateError('');
     const currTeam = activeTeams.find((t) => t.name === selectedTeam);
     if (!currTeam || currTeam.status !== 'Available') {
       const avail = activeTeams.find((t) => t.status === 'Available');
@@ -404,24 +440,21 @@ export default function AuthorityPanel({
     setDispatchModalOpen(true);
   };
 
-  // Submit dispatch action
+  // Submit dispatch action (Team assigned (demo))
   const handleDispatchConfirm = async (e) => {
     e.preventDefault();
     const itemToDispatch = targetSOS || activeSOS;
     if (!itemToDispatch) return;
 
-    await onUpdateSOSStatus(
-      itemToDispatch.id,
-      'Dispatched',
-      selectedTeam,
-      etaMinutes,
-      'Emergency response unit dispatched'
-    );
-
-    setDispatchModalOpen(false);
-    setTargetSOS(null);
-    setToastMessage(`Dispatched ${selectedTeam} to #${itemToDispatch.id}`);
-    setTimeout(() => setToastMessage(''), 3500);
+    const ok = await runSosTransition(itemToDispatch, 'Team assigned (demo)', {
+      assigned_team: selectedTeam,
+      estimated_eta_min: etaMinutes,
+      notes: 'Demo rescue unit assigned'
+    });
+    if (ok) {
+      setDispatchModalOpen(false);
+      setTargetSOS(null);
+    }
   };
 
   return (
@@ -432,7 +465,7 @@ export default function AuthorityPanel({
         className="flex items-center w-full min-w-0 max-w-full border-b border-line bg-subtle p-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-semibold shrink-0 overflow-x-auto"
       >
         {[
-          { id: 'queue', label: 'Queue', count: statusCounts.pending },
+          { id: 'queue', label: 'Queue', count: statusCounts.open },
           { id: 'teams', label: 'Teams' },
           { id: 'shelters', label: 'Shelters' },
           { id: 'whatif', label: 'What-If' },
@@ -504,20 +537,17 @@ export default function AuthorityPanel({
                         <span className={`text-xs px-2 py-0.5 rounded-control font-semibold ${getSeverityMeta(activeSOS.priority_level, activeSOS.urgency_score).badgeClass}`}>
                           {getSeverityMeta(activeSOS.priority_level, activeSOS.urgency_score).label}
                         </span>
-                        <span
-                          className={`text-xs px-2 py-0.5 rounded-control font-semibold border ${
-                            activeSOS.status === 'Pending'
-                              ? 'bg-emergency-soft text-emergency-ink border-emergency-border'
-                              : activeSOS.status === 'Dispatched'
-                              ? 'bg-brand-soft text-brand border-brand-border'
-                              : 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]'
-                          }`}
-                        >
+                        <span className={`text-xs px-2 py-0.5 rounded-control font-semibold border ${getSosStageToken(activeSOS.status).badgeClass}`}>
                           {activeSOS.status}
                         </span>
                       </div>
-                      <p className="text-xs text-ink-muted mt-1">
-                        Phone: <span className="text-ink font-semibold tabular-nums">{maskPhone(activeSOS.phone)}</span>
+                      <p className="text-xs text-ink-muted mt-1 flex items-center gap-2 flex-wrap">
+                        <span>Phone: <span className="text-ink font-semibold tabular-nums">{maskPhone(activeSOS.phone)}</span></span>
+                        {activeSOS.reference_code && (
+                          <span className="font-mono bg-surface px-1.5 py-0.5 rounded-control border border-line text-[11px] text-ink">
+                            {activeSOS.reference_code}
+                          </span>
+                        )}
                       </p>
                     </div>
 
@@ -591,37 +621,126 @@ export default function AuthorityPanel({
                     </div>
                   </div>
 
-                  {/* Dispatch / Status Actions */}
-                  <div className="pt-2 space-y-2">
-                    {activeSOS.status === 'Pending' && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDispatch(activeSOS)}
-                        className="w-full min-h-[44px] bg-brand hover:bg-brand-hover text-white rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-2"
-                      >
-                        <Truck className="w-4 h-4" />
-                        <span>Dispatch team (demo)</span>
-                      </button>
+                  {/* Dispatch / Lifecycle Status Actions */}
+                  <div className="pt-2 space-y-2.5 border-t border-line">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label htmlFor="sos-updated-by" className="text-ink-muted font-medium shrink-0">
+                        Updated by:
+                      </label>
+                      <input
+                        id="sos-updated-by"
+                        type="text"
+                        value={sosUpdatedBy}
+                        onChange={(e) => setSosUpdatedBy(e.target.value)}
+                        placeholder="Officer name"
+                        className="flex-1 min-w-0 bg-surface border border-line rounded-control px-2.5 py-1 text-xs text-ink focus:border-brand"
+                      />
+                    </div>
+
+                    {sosUpdateError && (
+                      <div className="p-2.5 rounded-control bg-emergency-soft border border-emergency-border text-emergency-ink text-xs font-medium">
+                        {sosUpdateError}
+                      </div>
                     )}
 
-                    {activeSOS.status === 'Dispatched' && (
-                      <div className="p-3 bg-[#FFFBEB] rounded-panel border border-[#FCD34D] text-xs text-[#78350F] flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                    {activeSOS.assigned_team && (
+                      <div className="p-2.5 bg-[#FFFBEB] rounded-panel border border-[#FCD34D] text-xs text-[#78350F] flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <Truck className="w-4 h-4 text-[#B45309] shrink-0" />
-                          <div>
-                            <p className="font-bold">Team dispatched</p>
-                            <p className="text-xs tabular-nums">
-                              {activeSOS.assigned_team || 'SDRF Boat Unit 2'} · ETA: {activeSOS.estimated_eta_min || 20} min
+                          <div className="min-w-0">
+                            <p className="font-bold truncate">{activeSOS.status}</p>
+                            <p className="text-xs tabular-nums truncate">
+                              {activeSOS.assigned_team}
+                              {activeSOS.estimated_eta_min ? ` · ETA: ${activeSOS.estimated_eta_min} min (demo)` : ''}
                             </p>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDispatch(activeSOS)}
-                          className="text-xs text-brand underline font-semibold shrink-0"
-                        >
-                          Reassign
-                        </button>
+                        {(activeSOS.allowed_next_statuses || []).includes('Team assigned (demo)') && (
+                          <button
+                            type="button"
+                            disabled={sosUpdateLoading}
+                            onClick={() => handleOpenDispatch(activeSOS)}
+                            className="text-xs text-brand underline font-semibold shrink-0 disabled:opacity-50"
+                          >
+                            Reassign
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {(() => {
+                      const nextAllowed = activeSOS.allowed_next_statuses || [];
+                      if (nextAllowed.length === 0) {
+                        return (
+                          <div className="p-2.5 rounded-control bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-xs font-medium flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>Resolved (demo lifecycle complete)</span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {nextAllowed.includes('Acknowledged') && (
+                            <button
+                              type="button"
+                              disabled={sosUpdateLoading}
+                              onClick={() => runSosTransition(activeSOS, 'Acknowledged')}
+                              className="w-full min-h-[40px] bg-surface hover:bg-subtle disabled:opacity-60 text-ink border border-line rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              {sosUpdateLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5 text-brand" />}
+                              <span>Acknowledge</span>
+                            </button>
+                          )}
+                          {nextAllowed.includes('Team assigned (demo)') && !activeSOS.assigned_team && (
+                            <button
+                              type="button"
+                              disabled={sosUpdateLoading}
+                              onClick={() => handleOpenDispatch(activeSOS)}
+                              className="w-full min-h-[40px] bg-brand hover:bg-brand-hover disabled:opacity-60 text-white rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-2"
+                            >
+                              <Truck className="w-4 h-4" />
+                              <span>Assign team (demo)</span>
+                            </button>
+                          )}
+                          {nextAllowed.includes('En route (demo)') && (
+                            <button
+                              type="button"
+                              disabled={sosUpdateLoading}
+                              onClick={() => runSosTransition(activeSOS, 'En route (demo)')}
+                              className="w-full min-h-[40px] bg-brand hover:bg-brand-hover disabled:opacity-60 text-white rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              {sosUpdateLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
+                              <span>Mark En route (demo)</span>
+                            </button>
+                          )}
+                          {nextAllowed.includes('Resolved') && (
+                            <button
+                              type="button"
+                              disabled={sosUpdateLoading}
+                              onClick={() => runSosTransition(activeSOS, 'Resolved')}
+                              className="w-full min-h-[40px] bg-[#047857] hover:bg-[#065F46] disabled:opacity-60 text-white rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              {sosUpdateLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                              <span>Mark Resolved</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {(activeSOS.timeline || []).length > 0 && (
+                      <div className="pt-2 border-t border-line space-y-1">
+                        <span className="text-[11px] font-semibold text-ink-muted block">Status history</span>
+                        <div className="space-y-1 max-h-28 overflow-y-auto">
+                          {(activeSOS.timeline || []).map((ev) => (
+                            <div key={ev.id} className="flex items-center justify-between gap-2 text-[11px] text-ink-muted bg-surface px-2 py-1 rounded-control border border-line">
+                              <span className="truncate font-medium text-ink">{ev.to_status}</span>
+                              <span className="truncate shrink-0">
+                                {ev.updated_by} · {ev.changed_at ? new Date(ev.changed_at.endsWith('Z') ? ev.changed_at : `${ev.changed_at}Z`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'n/a'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
 
@@ -647,10 +766,10 @@ export default function AuthorityPanel({
                     className="flex flex-1 min-w-0 items-center justify-between bg-subtle p-0.5 rounded-control border border-line overflow-x-auto"
                   >
                     {[
-                      { id: 'Pending', label: 'Pending', count: statusCounts.pending },
-                      { id: 'Dispatched', label: 'Dispatched', count: statusCounts.dispatched },
-                      { id: 'Rescued', label: 'Rescued', count: statusCounts.rescued },
-                      { id: 'all', label: 'All', count: statusCounts.all }
+                      { id: 'all', label: 'All', count: statusCounts.all },
+                      { id: 'open', label: 'Open', count: statusCounts.open },
+                      { id: 'active_team', label: 'Team', count: statusCounts.active_team },
+                      { id: 'resolved', label: 'Resolved', count: statusCounts.resolved }
                     ].map((opt) => {
                       const active = statusFilter === opt.id;
                       return (
@@ -788,12 +907,8 @@ export default function AuthorityPanel({
                                 Elderly
                               </span>
                             )}
-                            {item.status !== 'Pending' && (
-                              <span
-                                className={`ml-auto font-semibold ${
-                                  item.status === 'Dispatched' ? 'text-brand' : 'text-[#047857]'
-                                }`}
-                              >
+                            {getSosStageToken(item.status).category !== 'open' && (
+                              <span className={`ml-auto font-semibold ${getSosStageToken(item.status).textClass}`}>
                                 {item.status}
                               </span>
                             )}
@@ -1321,6 +1436,12 @@ export default function AuthorityPanel({
                 />
               </div>
 
+              {sosUpdateError && (
+                <div className="p-2.5 rounded-control bg-emergency-soft border border-emergency-border text-emergency-ink text-xs font-medium">
+                  {sosUpdateError}
+                </div>
+              )}
+
               <div className="p-2.5 bg-canvas rounded-panel border border-line text-xs text-ink-muted">
                 Demo notice: Updates operational triage status without notifying real emergency services.
               </div>
@@ -1328,19 +1449,22 @@ export default function AuthorityPanel({
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
                 <button
                   type="button"
+                  disabled={sosUpdateLoading}
                   onClick={() => {
                     setDispatchModalOpen(false);
                     setTargetSOS(null);
                   }}
-                  className="px-3.5 py-2 rounded-control border border-line text-xs font-semibold text-ink hover:bg-subtle transition-colors"
+                  className="px-3.5 py-2 rounded-control border border-line text-xs font-semibold text-ink hover:bg-subtle transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-control bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors"
+                  disabled={sosUpdateLoading}
+                  className="px-4 py-2 rounded-control bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5"
                 >
-                  Confirm dispatch (demo)
+                  {sosUpdateLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Confirm assignment (demo)</span>
                 </button>
               </div>
             </form>

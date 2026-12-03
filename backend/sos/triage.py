@@ -16,12 +16,46 @@ Provides:
 """
 
 from datetime import datetime, timezone
+import secrets
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
-from backend.db.models import SOSRequest, Shelter
+from backend.db.models import SOSRequest, SOSStatusHistory, Shelter
 from backend.routing.graph_service import haversine_distance
 from backend import model_service
+
+SOS_LIFECYCLE_STATES = [
+    "Received",
+    "Acknowledged",
+    "Team assigned (demo)",
+    "En route (demo)",
+    "Resolved",
+]
+
+ALLOWED_SOS_TRANSITIONS = {
+    "Received": ["Acknowledged", "Team assigned (demo)"],
+    "Acknowledged": ["Team assigned (demo)", "En route (demo)"],
+    "Team assigned (demo)": ["Team assigned (demo)", "En route (demo)", "Resolved"],
+    "En route (demo)": ["Resolved"],
+    "Resolved": [],
+}
+
+_OPEN_SOS_STATUSES = {"received", "acknowledged", "pending"}
+_ACTIVE_TEAM_SOS_STATUSES = {"team assigned (demo)", "en route (demo)", "dispatched"}
+_RESOLVED_SOS_STATUSES = {"resolved", "rescued", "cancelled"}
+
+
+def generate_sos_reference_code(db: Session) -> str:
+    """Generates a unique, hard-to-guess JLD-XXXX-XXXX reference code."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(32):
+        p1 = "".join(secrets.choice(alphabet) for _ in range(4))
+        p2 = "".join(secrets.choice(alphabet) for _ in range(4))
+        code = f"JLD-{p1}-{p2}"
+        exists = db.query(SOSRequest.id).filter(SOSRequest.reference_code == code).first()
+        if not exists:
+            return code
+    raise RuntimeError("Failed to generate unique SOS reference code")
 
 
 # Base score per water depth level
@@ -165,10 +199,10 @@ def get_triage_queue(
     total_people_at_risk = 0
     medical_emergencies = 0
     priority_counts = {"Critical": 0, "High": 0, "Moderate": 0, "Low": 0}
-    status_counts = {"Pending": 0, "Dispatched": 0, "Rescued": 0, "Cancelled": 0}
+    status_counts = {s: 0 for s in SOS_LIFECYCLE_STATES}
 
     for req in records:
-        # Update status counters
+        norm_st = (req.status or "Received").strip().lower()
         status_counts[req.status] = status_counts.get(req.status, 0) + 1
 
         # Enclosing zone risk
@@ -187,7 +221,7 @@ def get_triage_queue(
 
         p_level = get_priority_level(live_urgency)
 
-        if req.status.lower() == "pending":
+        if norm_st in _OPEN_SOS_STATUSES:
             total_people_at_risk += req.people_count
             priority_counts[p_level] = priority_counts.get(p_level, 0) + 1
             if req.has_medical_emergency:
@@ -197,6 +231,7 @@ def get_triage_queue(
 
         item = {
             "id": req.id,
+            "reference_code": req.reference_code,
             "citizen_name": req.citizen_name,
             "phone": req.phone,
             "lat": req.lat,
@@ -211,6 +246,9 @@ def get_triage_queue(
             "urgency_score": live_urgency,
             "priority_level": p_level,
             "status": req.status,
+            "updated_by": req.updated_by,
+            "allowed_next_statuses": ALLOWED_SOS_TRANSITIONS.get(req.status, []),
+            "timeline": [h.to_dict() for h in (req.history or [])],
             "assigned_team": req.assigned_team,
             "estimated_eta_min": req.estimated_eta_min,
             "nearest_shelter": nearest_s,
@@ -234,14 +272,19 @@ def get_triage_queue(
     for queue_pos, it in enumerate(triage_items, start=1):
         it["queue_position"] = queue_pos
 
+    pending_total = sum(v for k, v in status_counts.items() if k.lower() in _OPEN_SOS_STATUSES)
+    dispatched_total = sum(v for k, v in status_counts.items() if k.lower() in _ACTIVE_TEAM_SOS_STATUSES)
+    resolved_total = sum(v for k, v in status_counts.items() if k.lower() in _RESOLVED_SOS_STATUSES)
+
     return {
         "district": district,
         "summary": {
             "total_requests": len(records),
-            "pending_requests": status_counts.get("Pending", 0),
-            "dispatched_requests": status_counts.get("Dispatched", 0),
-            "rescued_requests": status_counts.get("Rescued", 0),
-            "cancelled_requests": status_counts.get("Cancelled", 0),
+            "pending_requests": pending_total,
+            "dispatched_requests": dispatched_total,
+            "rescued_requests": resolved_total,
+            "cancelled_requests": 0,
+            "status_breakdown": status_counts,
             "total_people_at_risk": total_people_at_risk,
             "medical_emergencies_pending": medical_emergencies,
             "priority_breakdown": priority_counts
@@ -254,32 +297,60 @@ def update_rescue_status(
     sos_id: int,
     status: str,
     db: Session,
+    updated_by: str = "Authority Duty Officer",
     assigned_team: Optional[str] = None,
     estimated_eta_min: Optional[int] = None,
     notes: Optional[str] = None
 ) -> SOSRequest:
     """
-    Updates the operational lifecycle status and dispatch team details of an SOS request.
-    Allowed statuses: Pending, Dispatched, Rescued, Cancelled.
+    Updates the operational demo lifecycle status and dispatch team details of an SOS request.
+    Enforces allowed transitions and appends an audit record to sos_status_history.
     """
-    valid_statuses = ["Pending", "Dispatched", "Rescued", "Cancelled"]
-    matched_status = next((s for s in valid_statuses if s.lower() == status.strip().lower()), None)
+    matched_status = next((s for s in SOS_LIFECYCLE_STATES if s.lower() == (status or "").strip().lower()), None)
     if not matched_status:
-        raise ValueError(f"Invalid status '{status}'. Must be one of: {valid_statuses}")
+        raise ValueError(f"Invalid status '{status}'. Must be one of: {SOS_LIFECYCLE_STATES}")
+
+    actor = (updated_by or "").strip()
+    if len(actor) < 2:
+        raise ValueError("updated_by must be at least 2 characters.")
 
     req = db.query(SOSRequest).filter(SOSRequest.id == sos_id).first()
     if not req:
         raise KeyError(f"SOS distress request ID {sos_id} not found.")
 
+    current_status = req.status
+    allowed_next = ALLOWED_SOS_TRANSITIONS.get(current_status, [])
+    if matched_status not in allowed_next:
+        raise ValueError(
+            f"Invalid transition from '{current_status}' to '{matched_status}'. "
+            f"Allowed next statuses: {allowed_next}"
+        )
+
+    if matched_status == "Team assigned (demo)" and not (assigned_team or req.assigned_team):
+        raise ValueError("assigned_team is required when transitioning to 'Team assigned (demo)'.")
+
     req.status = matched_status
+    req.updated_by = actor
     if assigned_team is not None:
         req.assigned_team = assigned_team
     if estimated_eta_min is not None:
         req.estimated_eta_min = estimated_eta_min
     if notes is not None:
         req.notes = notes
-    req.updated_at = datetime.utcnow()
+    now_utc = datetime.utcnow()
+    req.updated_at = now_utc
 
+    history_entry = SOSStatusHistory(
+        sos_id=req.id,
+        from_status=current_status,
+        to_status=matched_status,
+        changed_at=now_utc,
+        updated_by=actor,
+        assigned_team=req.assigned_team,
+        estimated_eta_min=req.estimated_eta_min,
+        note=notes,
+    )
+    db.add(history_entry)
     db.commit()
     db.refresh(req)
     return req

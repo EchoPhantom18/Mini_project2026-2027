@@ -221,7 +221,8 @@ def test_sos_endpoints():
     created = post_resp.json()
     assert created["citizen_name"] == "Test Citizen"
     assert created["urgency_score"] >= 80.0
-    assert created["status"] == "Pending"
+    assert created["status"] == "Received"
+    assert created["reference_code"].startswith("JLD-")
     assert created["is_simulated"] is True
 
 

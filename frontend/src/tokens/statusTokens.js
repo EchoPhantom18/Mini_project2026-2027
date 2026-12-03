@@ -139,3 +139,37 @@ export function getCitizenRampToken(scoreOrLevel) {
   if (score >= 25) return CITIZEN_RISK_RAMP[1];
   return CITIZEN_RISK_RAMP[0];
 }
+
+export const SOS_LIFECYCLE_STEPS = [
+  'Received',
+  'Acknowledged',
+  'Team assigned (demo)',
+  'En route (demo)',
+  'Resolved',
+];
+
+export function getSosStageToken(status) {
+  const norm = (status || 'Received').trim().toLowerCase();
+  if (norm === 'resolved' || norm === 'rescued' || norm === 'cancelled') {
+    return {
+      category: 'resolved',
+      label: status || 'Resolved',
+      badgeClass: 'bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7]',
+      textClass: 'text-[#047857]',
+    };
+  }
+  if (norm === 'team assigned (demo)' || norm === 'en route (demo)' || norm === 'dispatched') {
+    return {
+      category: 'active_team',
+      label: status || 'Team assigned (demo)',
+      badgeClass: 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]',
+      textClass: 'text-brand',
+    };
+  }
+  return {
+    category: 'open',
+    label: status || 'Received',
+    badgeClass: 'bg-emergency-soft text-emergency-ink border border-emergency-border',
+    textClass: 'text-emergency-ink',
+  };
+}

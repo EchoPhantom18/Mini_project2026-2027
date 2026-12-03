@@ -50,10 +50,15 @@ from backend import model_service
 from backend.routing.router import find_safe_route
 from backend.routing.graph_service import graph_service
 from backend.shelters.recommender import recommend_shelters, MAX_DISTANCE_KM
-from backend.sos.triage import calculate_urgency_score, get_triage_queue, update_rescue_status
+from backend.sos.triage import (
+    calculate_urgency_score,
+    generate_sos_reference_code,
+    get_triage_queue,
+    update_rescue_status,
+)
 from backend.simulation.simulator import run_flood_simulation, SIMULATION_PRESETS
 from backend.db.session import get_db, init_db
-from backend.db.models import Shelter, SOSRequest, Zone, VerificationLog
+from backend.db.models import Shelter, SOSRequest, SOSStatusHistory, Zone, VerificationLog
 from ml.config import STUDY_DISTRICTS, FEATURE_COLUMNS
 
 
@@ -691,6 +696,7 @@ def submit_sos_request(
             zone_risk_score=zone_risk
         )
 
+        ref_code = generate_sos_reference_code(db)
         sos_record = SOSRequest(
             citizen_name=request.citizen_name,
             phone=request.phone,
@@ -703,11 +709,21 @@ def submit_sos_request(
             has_medical_emergency=request.has_medical_emergency,
             water_depth_level=request.water_depth_level,
             urgency_score=urgency,
-            status="Pending",
+            status="Received",
+            reference_code=ref_code,
+            updated_by="citizen_submission",
             notes=request.notes,
             is_simulated=request.is_simulated  # Explicitly preserve simulation flag
         )
         db.add(sos_record)
+        db.flush()
+        db.add(SOSStatusHistory(
+            sos_id=sos_record.id,
+            from_status=None,
+            to_status="Received",
+            updated_by="citizen_submission",
+            note=request.notes
+        ))
         db.commit()
         db.refresh(sos_record)
         return sos_record.to_dict()
@@ -759,14 +775,15 @@ def update_sos_dispatch_status(
     db: Session = Depends(get_db)
 ):
     """
-    Updates the operational lifecycle status, assigns a dispatch rescue unit, and sets ETA.
-    Permitted statuses: Pending, Dispatched, Rescued, Cancelled.
+    Updates the operational demo lifecycle status, assigns a rescue unit, and sets ETA.
+    Enforces allowed state transitions and logs updated_by + timestamp.
     """
     try:
         updated_req = update_rescue_status(
             sos_id=sos_id,
             status=update_data.status,
             db=db,
+            updated_by=update_data.updated_by,
             assigned_team=update_data.assigned_team,
             estimated_eta_min=update_data.estimated_eta_min,
             notes=update_data.notes

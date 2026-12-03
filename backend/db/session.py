@@ -60,6 +60,20 @@ def get_session():
     return _SessionFactory()
 
 
+def _generate_ref_code(existing_codes):
+    """Generate a unique hard-to-guess JLD-XXXX-XXXX reference code."""
+    import secrets
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(32):
+        part1 = "".join(secrets.choice(alphabet) for _ in range(4))
+        part2 = "".join(secrets.choice(alphabet) for _ in range(4))
+        code = f"JLD-{part1}-{part2}"
+        if code not in existing_codes:
+            existing_codes.add(code)
+            return code
+    raise RuntimeError("Could not generate unique SOS reference code")
+
+
 def init_db():
     """Creates all database tables defined in models.py and applies lightweight SQLite migrations."""
     eng = get_engine()
@@ -73,6 +87,67 @@ def init_db():
                 conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN assigned_team VARCHAR(64)"))
             if "estimated_eta_min" not in sos_cols:
                 conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN estimated_eta_min INTEGER"))
+            if "reference_code" not in sos_cols:
+                conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN reference_code VARCHAR(24)"))
+            if "updated_by" not in sos_cols:
+                conn.execute(sa.text("ALTER TABLE sos_requests ADD COLUMN updated_by VARCHAR(64)"))
+
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_sos_requests_reference_code ON sos_requests (reference_code)"
+            ))
+
+            # Migrate legacy SOS status names idempotently
+            legacy_map = {
+                "Pending": "Received",
+                "Dispatched": "Team assigned (demo)",
+                "Rescued": "Resolved",
+                "Cancelled": "Resolved",
+            }
+            for old_val, new_val in legacy_map.items():
+                conn.execute(
+                    sa.text("UPDATE sos_requests SET status = :new_s WHERE status = :old_s"),
+                    {"new_s": new_val, "old_s": old_val},
+                )
+
+            # Backfill reference_code, updated_by, and initial history entries for legacy rows
+            rows = conn.execute(
+                sa.text("SELECT id, status, reference_code, updated_by, assigned_team, estimated_eta_min, notes, created_at, updated_at FROM sos_requests")
+            ).fetchall()
+            used_codes = {r[2] for r in rows if r[2]}
+            for row in rows:
+                sos_id, st, ref_code, upd_by, team, eta, notes, created_at, updated_at = row
+                if not ref_code:
+                    ref_code = _generate_ref_code(used_codes)
+                    conn.execute(
+                        sa.text("UPDATE sos_requests SET reference_code = :rc WHERE id = :sid"),
+                        {"rc": ref_code, "sid": sos_id},
+                    )
+                if not upd_by:
+                    upd_by = "system_migration"
+                    conn.execute(
+                        sa.text("UPDATE sos_requests SET updated_by = :ub WHERE id = :sid"),
+                        {"ub": upd_by, "sid": sos_id},
+                    )
+                hist_count = conn.execute(
+                    sa.text("SELECT COUNT(*) FROM sos_status_history WHERE sos_id = :sid"),
+                    {"sid": sos_id},
+                ).scalar()
+                if not hist_count:
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO sos_status_history (sos_id, from_status, to_status, changed_at, updated_by, assigned_team, estimated_eta_min, note) "
+                            "VALUES (:sid, NULL, :to_s, COALESCE(:ch_at, CURRENT_TIMESTAMP), :ub, :team, :eta, :note)"
+                        ),
+                        {
+                            "sid": sos_id,
+                            "to_s": st,
+                            "ch_at": updated_at or created_at,
+                            "ub": upd_by,
+                            "team": team,
+                            "eta": eta,
+                            "note": notes,
+                        },
+                    )
 
             # Shelters verification workflow migrations (Phase 1)
             shelter_cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(shelters)")).fetchall()]

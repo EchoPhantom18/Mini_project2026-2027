@@ -172,9 +172,23 @@ class SOSCreateRequest(BaseModel):
     is_simulated: bool = Field(default=True, description="Rule 3: demo SOS submissions must be flagged simulated")
 
 
+class SOSStatusHistoryItem(BaseModel):
+    """Single lifecycle status transition entry for an SOS request."""
+    id: int
+    sos_id: int
+    from_status: Optional[str] = None
+    to_status: str
+    changed_at: Optional[str] = None
+    updated_by: str
+    assigned_team: Optional[str] = None
+    estimated_eta_min: Optional[int] = None
+    note: Optional[str] = None
+
+
 class SOSResponse(BaseModel):
     """Stored SOS rescue request."""
     id: int
+    reference_code: Optional[str] = None
     citizen_name: str
     phone: str
     lat: float
@@ -187,12 +201,14 @@ class SOSResponse(BaseModel):
     water_depth_level: str
     urgency_score: float
     status: str
+    updated_by: Optional[str] = None
     assigned_team: Optional[str] = None
     estimated_eta_min: Optional[int] = None
     notes: Optional[str] = None
     is_simulated: bool
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    timeline: List[SOSStatusHistoryItem] = []
 
 
 # ===========================================================================
@@ -358,19 +374,24 @@ class ShelterRecommendationResponse(BaseModel):
 # ===========================================================================
 
 class SOSTriageUpdateRequest(BaseModel):
-    """Payload for updating rescue status, assigning dispatch teams, and setting ETA."""
-    status: str = Field(..., description="Operational status: Pending, Dispatched, Rescued, Cancelled")
-    assigned_team: Optional[str] = Field(default=None, description="Rescue unit designation (e.g., 'SDRF Boat Team 3')")
+    """Payload for updating demo rescue lifecycle status, assigning teams, and setting ETA."""
+    status: str = Field(
+        ...,
+        description="Operational lifecycle status: Received, Acknowledged, Team assigned (demo), En route (demo), Resolved"
+    )
+    updated_by: str = Field(..., min_length=2, description="Authority operator updating status")
+    assigned_team: Optional[str] = Field(default=None, description="Rescue unit designation (e.g., 'SDRF Boat Unit 2')")
     estimated_eta_min: Optional[int] = Field(default=None, ge=1, le=1440, description="Estimated rescue team arrival in minutes")
     notes: Optional[str] = Field(default=None, description="Operational update notes")
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "status": "Dispatched",
-                "assigned_team": "SDRF Unit 4 (Inflatable Boat)",
+                "status": "Team assigned (demo)",
+                "updated_by": "Duty Officer Sharma",
+                "assigned_team": "SDRF Boat Unit 2",
                 "estimated_eta_min": 25,
-                "notes": "Team dispatched from Boragaon base"
+                "notes": "Demo team assigned from Boragaon base"
             }
         }
     }
@@ -379,6 +400,7 @@ class SOSTriageUpdateRequest(BaseModel):
 class SOSTriageItem(BaseModel):
     """Single SOS distress call with computed urgency and triage details."""
     id: int
+    reference_code: Optional[str] = None
     citizen_name: str
     phone: str
     lat: float
@@ -393,6 +415,9 @@ class SOSTriageItem(BaseModel):
     urgency_score: float
     priority_level: str
     status: str
+    updated_by: Optional[str] = None
+    allowed_next_statuses: List[str] = []
+    timeline: List[SOSStatusHistoryItem] = []
     assigned_team: Optional[str] = None
     estimated_eta_min: Optional[int] = None
     queue_position: int
@@ -410,6 +435,7 @@ class SOSTriageSummary(BaseModel):
     dispatched_requests: int
     rescued_requests: int
     cancelled_requests: int
+    status_breakdown: Dict[str, int] = {}
     total_people_at_risk: int
     medical_emergencies_pending: int
     priority_breakdown: Dict[str, int]

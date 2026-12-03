@@ -7,6 +7,7 @@ import SOSModal from './components/SOSModal';
 import ZoneInspectorModal from './components/ZoneInspectorModal';
 import WelcomeModal from './components/WelcomeModal';
 import HowCalculatedModal from './components/HowCalculatedModal';
+import { getSosStageToken } from './tokens/statusTokens';
 
 import {
   fetchHealth,
@@ -183,26 +184,52 @@ export default function App() {
   // Keep teams state in sync with triageData queue status
   useEffect(() => {
     if (!triageData?.queue) return;
-    const dispatched = triageData.queue.filter(
-      (x) => x.status?.toLowerCase() === 'dispatched' && x.assigned_team
+    const assigned = triageData.queue.filter(
+      (x) => getSosStageToken(x.status).category === 'active_team' && x.assigned_team
     );
-    if (dispatched.length > 0) {
-      setTeams((prevTeams) =>
-        prevTeams.map((team) => {
-          const match = dispatched.find((d) => d.assigned_team === team.name);
-          if (match) {
-            return {
-              ...team,
-              status: 'Dispatched',
-              assignedRequestId: match.id,
-              assignedCitizenName: match.citizen_name || `Citizen #${match.id}`
-            };
-          }
-          return team;
-        })
-      );
-    }
+    setTeams((prevTeams) =>
+      prevTeams.map((team) => {
+        const match = assigned.find((d) => d.assigned_team === team.name);
+        if (match) {
+          return {
+            ...team,
+            status: 'Dispatched',
+            assignedRequestId: match.id,
+            assignedCitizenName: match.citizen_name || `Citizen #${match.id}`
+          };
+        }
+        return {
+          ...team,
+          status: 'Available',
+          assignedRequestId: null,
+          assignedCitizenName: null
+        };
+      })
+    );
   }, [triageData?.queue]);
+
+  // Poll SOS triage queue every 10s while Authority view is active so updates appear reliably
+  useEffect(() => {
+    if (activeTab !== 'authority') return undefined;
+    let cancelled = false;
+    const refreshQueue = async () => {
+      try {
+        const fresh = await fetchSOSTriage();
+        if (!cancelled && fresh) {
+          setTriageData(fresh);
+          setSosRequests(fresh.queue || []);
+        }
+      } catch {
+        // Silent background poll miss; manual actions surface explicit error
+      }
+    };
+    refreshQueue();
+    const timerId = window.setInterval(refreshQueue, 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [activeTab]);
 
   // 1. Initial Data Loading on Mount
   useEffect(() => {
@@ -244,10 +271,17 @@ export default function App() {
     }
   }, [zonesGeoJSON, userLocation]);
 
+  // Demo fallback point (Ulubari, Central Guwahati) when device GPS is unavailable or outside Kamrup coverage
+  const DEMO_GPS_POINT = {
+    lat: 26.1740,
+    lon: 91.7580,
+    label: 'Ulubari, Guwahati (demo GPS)'
+  };
+
   // Select location (from GPS, map tap, or quick place) and move to Step 2
   const handleSelectCitizenLocation = useCallback(
-    (lat, lon, label = 'Selected location on map') => {
-      setLocationError('');
+    (lat, lon, label = 'Selected location on map', notice = '') => {
+      setLocationError(notice);
       setShelterError('');
       setRouteError('');
       setRouteData(null);
@@ -262,37 +296,68 @@ export default function App() {
     [zonesGeoJSON]
   );
 
-  // Use browser GPS
+  // Use browser GPS (high-accuracy -> low-accuracy retry -> transparent Guwahati demo fallback)
   const handleUseCurrentLocation = () => {
     setLocationError('');
     if (!navigator.geolocation) {
-      setLocationError(
-        'GPS unavailable. Tap map or pick a landmark.'
+      handleSelectCitizenLocation(
+        DEMO_GPS_POINT.lat,
+        DEMO_GPS_POINT.lon,
+        DEMO_GPS_POINT.label,
+        'Browser GPS unavailable — using demo point.'
       );
       return;
     }
 
+    const handleCoordsSuccess = (pos) => {
+      setLocationLoading(false);
+      const { latitude, longitude, accuracy } = pos.coords;
+      const distFromGuwahati = distanceKm(latitude, longitude, 26.15, 91.75);
+      if (distFromGuwahati > 80) {
+        handleSelectCitizenLocation(
+          DEMO_GPS_POINT.lat,
+          DEMO_GPS_POINT.lon,
+          DEMO_GPS_POINT.label,
+          `Detected ${latitude.toFixed(4)}, ${longitude.toFixed(4)} (outside Guwahati demo area) — using demo point.`
+        );
+        return;
+      }
+      const coarseNotice =
+        typeof accuracy === 'number' && accuracy > 1000
+          ? `Approximate browser location (±${(accuracy / 1000).toFixed(1)} km) — tap map to refine.`
+          : '';
+      handleSelectCitizenLocation(latitude, longitude, 'Your current location', coarseNotice);
+    };
+
+    const handleCoordsFallback = (err) => {
+      setLocationLoading(false);
+      const msg =
+        err?.code === 1
+          ? 'Location permission blocked — using demo point.'
+          : 'Device GPS unavailable — using demo point.';
+      handleSelectCitizenLocation(
+        DEMO_GPS_POINT.lat,
+        DEMO_GPS_POINT.lon,
+        DEMO_GPS_POINT.label,
+        msg
+      );
+    };
+
     setLocationLoading(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocationLoading(false);
-        const { latitude, longitude } = pos.coords;
-        const distFromGuwahati = distanceKm(latitude, longitude, 26.15, 91.75);
-        if (distFromGuwahati > 80) {
-          setLocationError(
-            'Outside Guwahati demo area. Tap map or pick a landmark.'
-          );
+      handleCoordsSuccess,
+      (err) => {
+        if (err?.code === 1) {
+          handleCoordsFallback(err);
           return;
         }
-        handleSelectCitizenLocation(latitude, longitude, 'Your current location');
-      },
-      () => {
-        setLocationLoading(false);
-        setLocationError(
-          'Could not detect GPS. Tap map or pick a landmark.'
+        navigator.geolocation.getCurrentPosition(
+          handleCoordsSuccess,
+          handleCoordsFallback,
+          { enableHighAccuracy: false, timeout: 5000, maximumAge: 60000 }
         );
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
     );
   };
 
@@ -459,74 +524,15 @@ export default function App() {
     return res;
   };
 
-  // Update SOS Dispatch Lifecycle (Authority)
-  const handleUpdateSOSStatus = async (id, status, assignedTeam, etaMin, notes) => {
-    // 1. Immediate optimistic UI update of queue and summary numbers
-    if (triageData?.queue) {
-      const updatedQueue = triageData.queue.map((item) =>
-        item.id === id
-          ? { ...item, status, assigned_team: assignedTeam, estimated_eta_min: etaMin }
-          : item
-      );
-      const pendingCount = updatedQueue.filter((x) => x.status?.toLowerCase() === 'pending').length;
-      const peopleAtRisk = updatedQueue
-        .filter((x) => x.status?.toLowerCase() === 'pending')
-        .reduce((sum, x) => sum + (x.people_count || 1), 0);
-      const medicalCount = updatedQueue.filter(
-        (x) => x.status?.toLowerCase() === 'pending' && x.has_medical_emergency
-      ).length;
-
-      setTriageData({
-        ...triageData,
-        queue: updatedQueue,
-        summary: {
-          ...triageData.summary,
-          pending_requests: pendingCount,
-          total_people_at_risk: peopleAtRisk,
-          medical_emergencies_pending: medicalCount
-        }
-      });
-      setSosRequests(updatedQueue);
+  // Update SOS Demo Lifecycle (Authority) — persists first, refreshes from server, surfaces errors
+  const handleUpdateSOSStatus = async (id, payload) => {
+    const updatedReq = await updateSOSStatus(id, payload);
+    const freshTriage = await fetchSOSTriage();
+    if (freshTriage) {
+      setTriageData(freshTriage);
+      setSosRequests(freshTriage.queue || []);
     }
-
-    // 2. Immediate optimistic update of Teams state
-    if (assignedTeam) {
-      const citizen = (triageData?.queue || []).find((x) => x.id === id);
-      const citizenName = citizen?.citizen_name || `Citizen #${id}`;
-
-      setTeams((prevTeams) =>
-        prevTeams.map((t) => {
-          if (t.name === assignedTeam) {
-            return {
-              ...t,
-              status: status === 'Dispatched' ? 'Dispatched' : (status === 'Rescued' ? 'Available' : t.status),
-              assignedRequestId: status === 'Dispatched' ? id : null,
-              assignedCitizenName: status === 'Dispatched' ? citizenName : null
-            };
-          }
-          if (t.assignedRequestId === id && status === 'Rescued') {
-            return {
-              ...t,
-              status: 'Available',
-              assignedRequestId: null,
-              assignedCitizenName: null
-            };
-          }
-          return t;
-        })
-      );
-    }
-
-    try {
-      await updateSOSStatus(id, status, assignedTeam, etaMin, notes);
-      const freshTriage = await fetchSOSTriage().catch(() => null);
-      if (freshTriage) {
-        setTriageData(freshTriage);
-        setSosRequests(freshTriage.queue || []);
-      }
-    } catch (err) {
-      console.error('Failed to update SOS status on backend:', err);
-    }
+    return updatedReq;
   };
 
   // Execute What-If Flood Simulation (Authority)

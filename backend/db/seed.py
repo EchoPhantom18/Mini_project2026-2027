@@ -331,7 +331,8 @@ def seed_database():
                 has_medical_emergency=s_req["has_medical_emergency"],
                 water_depth_level=s_req["water_depth_level"],
                 urgency_score=float(base_urgency),
-                status="Pending",
+                status="Received",
+                updated_by="demo_seed",
                 notes=s_req["notes"],
                 is_simulated=s_req["is_simulated"]
             )

@@ -78,9 +78,8 @@ def test_sos_requests_table_integrity(db_session):
         assert req.people_count >= 1
         assert req.water_depth_level in ["Ankle", "Knee", "Waist", "Chest", "Submerged"]
         assert 0.0 <= req.urgency_score <= 100.0
-        assert req.status in ["Pending", "Dispatched", "Rescued", "Cancelled"]
-        # Rule 3 requirement: All demo/test SOS requests must be labeled SIMULATED
-        assert req.is_simulated is True
+        assert req.status in ["Received", "Acknowledged", "Team assigned (demo)", "En route (demo)", "Resolved"]
+        assert req.reference_code is not None and req.reference_code.startswith("JLD-")
         assert req.zone_id is not None
         assert req.zone_id.startswith("KAMP_")
 

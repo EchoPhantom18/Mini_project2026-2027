@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, Pane, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
-import { PROVENANCE_BADGE, CITIZEN_RISK_RAMP, getCitizenRampToken, getRiskToken, getVerificationToken } from '../tokens/statusTokens';
+import { PROVENANCE_BADGE, CITIZEN_RISK_RAMP, getCitizenRampToken, getRiskToken, getVerificationToken, getSosStageToken } from '../tokens/statusTokens';
 
 // Fix Leaflet's default icon missing in React bundlers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -110,13 +110,13 @@ function isValidKamrupCoord(lat, lon) {
 }
 
 const buildSOSShapeSvg = (status, fillHex, size, isSelected) => {
-  const normStatus = (status || 'Pending').toLowerCase();
+  const stage = getSosStageToken(status).category;
   const ring = isSelected
     ? `<circle cx="20" cy="20" r="19" fill="none" stroke="#1D4ED8" stroke-width="2.5"/>`
     : '';
 
-  if (normStatus === 'dispatched') {
-    // Amber octagon/circle with dashed inner ring for dispatched rescue unit
+  if (stage === 'active_team') {
+    // Amber octagon/circle with dashed inner ring for assigned / en-route demo unit
     return `
       <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 4px rgba(15,23,42,0.28));">
         ${ring}
@@ -126,7 +126,7 @@ const buildSOSShapeSvg = (status, fillHex, size, isSelected) => {
     `;
   }
 
-  if (normStatus === 'rescued') {
+  if (stage === 'resolved') {
     // Muted green circle with solid ring for resolved calls
     return `
       <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 1px 3px rgba(15,23,42,0.2));">
@@ -136,7 +136,7 @@ const buildSOSShapeSvg = (status, fillHex, size, isSelected) => {
     `;
   }
 
-  // Pending: solid urgent diamond
+  // Open (Received / Acknowledged): solid urgent diamond
   return `
     <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 2px 5px rgba(15,23,42,0.32));">
       ${ring}
@@ -146,28 +146,28 @@ const buildSOSShapeSvg = (status, fillHex, size, isSelected) => {
 };
 
 const SOS_ICON_CACHE = new Map();
-const createSOSIcon = (urgency, status = 'Pending', isSelected = false) => {
+const createSOSIcon = (urgency, status = 'Received', isSelected = false) => {
   const rounded = Math.round(urgency || 0);
-  const normStatus = (status || 'Pending').toLowerCase();
-  const key = `${rounded}-${normStatus}-${isSelected}`;
+  const stage = getSosStageToken(status).category;
+  const key = `${rounded}-${stage}-${isSelected}`;
   if (SOS_ICON_CACHE.has(key)) return SOS_ICON_CACHE.get(key);
 
   const fillHex =
-    normStatus === 'dispatched'
+    stage === 'active_team'
       ? '#B45309'
-      : normStatus === 'rescued'
+      : stage === 'resolved'
       ? '#15803D'
       : '#DC2626';
-  const size = isSelected ? 40 : normStatus === 'rescued' ? 28 : 34;
-  const labelText = normStatus === 'rescued' ? '✓' : String(rounded);
-  const textColor = normStatus === 'rescued' ? '#047857' : '#FFFFFF';
-  const fontSize = isSelected ? 12 : normStatus === 'rescued' ? 12 : 11;
+  const size = isSelected ? 40 : stage === 'resolved' ? 28 : 34;
+  const labelText = stage === 'resolved' ? '✓' : String(rounded);
+  const textColor = stage === 'resolved' ? '#047857' : '#FFFFFF';
+  const fontSize = isSelected ? 12 : stage === 'resolved' ? 12 : 11;
 
   const icon = L.divIcon({
-    className: `custom-sos-marker status-${normStatus} ${isSelected ? 'sos-selected' : ''}`,
+    className: `custom-sos-marker status-${stage} ${isSelected ? 'sos-selected' : ''}`,
     html: `
       <div style="width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; position: relative;">
-        ${buildSOSShapeSvg(normStatus, fillHex, size, isSelected)}
+        ${buildSOSShapeSvg(status, fillHex, size, isSelected)}
         <span style="position: absolute; color: ${textColor}; font-size: ${fontSize}px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;">${labelText}</span>
       </div>
     `,
@@ -180,15 +180,15 @@ const createSOSIcon = (urgency, status = 'Pending', isSelected = false) => {
 };
 
 const SOS_CLUSTER_CACHE = new Map();
-const createSOSClusterIcon = (count, dominantStatus = 'Pending', hasSelected = false) => {
-  const normStatus = (dominantStatus || 'Pending').toLowerCase();
-  const key = `${count}-${normStatus}-${hasSelected}`;
+const createSOSClusterIcon = (count, dominantStatus = 'Received', hasSelected = false) => {
+  const stage = getSosStageToken(dominantStatus).category;
+  const key = `${count}-${stage}-${hasSelected}`;
   if (SOS_CLUSTER_CACHE.has(key)) return SOS_CLUSTER_CACHE.get(key);
 
   const fillHex =
-    normStatus === 'pending'
+    stage === 'open'
       ? '#B91C1C'
-      : normStatus === 'dispatched'
+      : stage === 'active_team'
       ? '#B45309'
       : '#15803D';
   const size = 40;
@@ -1142,20 +1142,15 @@ export default React.memo(function MapViewer({
         {/* SOS Citizen Distress Pins (Status-distinct & Clustered): AUTHORITY VIEW ONLY */}
         {!isCitizen && (() => {
           const renderSOSPin = (sos, isSelected) => {
-            const normStatus = (sos.status || 'Pending').toLowerCase();
+            const sosTok = getSosStageToken(sos.status);
             const zOffset = isSelected
               ? 1000
-              : normStatus === 'pending'
+              : sosTok.category === 'open'
               ? 300
-              : normStatus === 'dispatched'
+              : sosTok.category === 'active_team'
               ? 200
               : 100;
-            const statusClass =
-              normStatus === 'pending'
-                ? 'bg-emergency-soft text-emergency-ink border-emergency-border'
-                : normStatus === 'dispatched'
-                ? 'bg-[#FFFBEB] text-[#92400E] border-[#FCD34D]'
-                : 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]';
+            const statusClass = sosTok.badgeClass;
 
             return (
               <Marker
@@ -1210,18 +1205,20 @@ export default React.memo(function MapViewer({
                   return renderSOSPin(sos, selectedSOSId === sos.id);
                 }
 
-                const dominantStatus = cluster.items.some((x) => (x.status || '').toLowerCase() === 'pending')
-                  ? 'Pending'
-                  : cluster.items.some((x) => (x.status || '').toLowerCase() === 'dispatched')
-                  ? 'Dispatched'
-                  : 'Rescued';
+                const dominantStatus = cluster.items.some((x) => getSosStageToken(x.status).category === 'open')
+                  ? 'Received'
+                  : cluster.items.some((x) => getSosStageToken(x.status).category === 'active_team')
+                  ? 'Team assigned (demo)'
+                  : 'Resolved';
+
+                const dominantCategory = getSosStageToken(dominantStatus).category;
 
                 return (
                   <Marker
                     key={`sos-cluster-${cluster.id}`}
                     position={[cluster.lat, cluster.lon]}
                     icon={createSOSClusterIcon(cluster.items.length, dominantStatus, false)}
-                    zIndexOffset={dominantStatus === 'Pending' ? 280 : dominantStatus === 'Dispatched' ? 180 : 80}
+                    zIndexOffset={dominantCategory === 'open' ? 280 : dominantCategory === 'active_team' ? 180 : 80}
                   >
                     <Popup className="custom-leaflet-popup">
                       <div className="p-1 font-sans text-ink max-w-[260px] space-y-2">

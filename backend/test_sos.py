@@ -125,44 +125,104 @@ def test_get_triage_queue_functionality(db):
 
 
 def test_update_rescue_lifecycle(db):
-    """Test updating SOS request from Pending -> Dispatched -> Rescued."""
-    # Find any pending request
-    req = db.query(SOSRequest).filter(SOSRequest.status == "Pending").first()
-    assert req is not None
+    """Test updating SOS request across Received -> Acknowledged -> Team assigned (demo) -> En route (demo) -> Resolved."""
+    # Create a clean test request so lifecycle always starts from Received
+    from backend.sos.triage import generate_sos_reference_code
+    req = SOSRequest(
+        citizen_name="Lifecycle Test Citizen",
+        phone="+91-98765-00001",
+        lat=26.1554,
+        lon=91.6631,
+        zone_id="KAMP_0033",
+        people_count=2,
+        water_depth_level="Waist",
+        urgency_score=55.0,
+        status="Received",
+        reference_code=generate_sos_reference_code(db),
+        updated_by="citizen_submission",
+        is_simulated=True,
+    )
+    db.add(req)
+    db.commit()
+    db.refresh(req)
     req_id = req.id
 
-    # 1. Dispatch
-    dispatched = update_rescue_status(
+    # Invalid direct jump Received -> Resolved must be rejected
+    with pytest.raises(ValueError) as exc_jump:
+        update_rescue_status(
+            sos_id=req_id,
+            status="Resolved",
+            db=db,
+            updated_by="Officer A"
+        )
+    assert "Invalid transition" in str(exc_jump.value)
+
+    # 1. Acknowledged
+    ack = update_rescue_status(
         sos_id=req_id,
-        status="Dispatched",
+        status="Acknowledged",
         db=db,
+        updated_by="Officer A",
+        notes="Acknowledged by control room"
+    )
+    assert ack.status == "Acknowledged"
+    assert ack.updated_by == "Officer A"
+
+    # 2. Team assigned (demo)
+    assigned = update_rescue_status(
+        sos_id=req_id,
+        status="Team assigned (demo)",
+        db=db,
+        updated_by="Officer A",
         assigned_team="NDRF Team Bravo - Boat 2",
         estimated_eta_min=15,
-        notes="Rescue boat en route"
+        notes="Rescue boat assigned"
     )
-    assert dispatched.status == "Dispatched"
-    assert dispatched.assigned_team == "NDRF Team Bravo - Boat 2"
-    assert dispatched.estimated_eta_min == 15
+    assert assigned.status == "Team assigned (demo)"
+    assert assigned.assigned_team == "NDRF Team Bravo - Boat 2"
+    assert assigned.estimated_eta_min == 15
 
-    # 2. Rescued
-    rescued = update_rescue_status(
+    # 3. En route (demo)
+    en_route = update_rescue_status(
         sos_id=req_id,
-        status="Rescued",
+        status="En route (demo)",
         db=db,
+        updated_by="Officer B",
+        notes="Boat underway"
+    )
+    assert en_route.status == "En route (demo)"
+
+    # 4. Resolved
+    resolved = update_rescue_status(
+        sos_id=req_id,
+        status="Resolved",
+        db=db,
+        updated_by="Officer B",
         notes="Citizen safely evacuated to Sarusajai"
     )
-    assert rescued.status == "Rescued"
+    assert resolved.status == "Resolved"
+    assert len(resolved.history) >= 4
+
+    # Terminal transition Resolved -> Acknowledged must be rejected
+    with pytest.raises(ValueError) as exc_back:
+        update_rescue_status(
+            sos_id=req_id,
+            status="Acknowledged",
+            db=db,
+            updated_by="Officer B"
+        )
+    assert "Invalid transition" in str(exc_back.value)
 
 
 def test_update_rescue_invalid_status(db):
     """Test that invalid operational status raises ValueError."""
     with pytest.raises(ValueError) as excinfo:
-        update_rescue_status(sos_id=1, status="InvalidStatus", db=db)
+        update_rescue_status(sos_id=1, status="InvalidStatus", db=db, updated_by="Officer A")
     assert "Invalid status" in str(excinfo.value)
 
 
 def test_api_post_sos(client):
-    """Test POST /sos endpoint creates distress call with computed urgency."""
+    """Test POST /sos endpoint creates distress call with reference code and Received status."""
     payload = {
         "citizen_name": "Ramen Boro",
         "phone": "+91-98640-54321",
@@ -181,9 +241,12 @@ def test_api_post_sos(client):
 
     data = response.json()
     assert data["citizen_name"] == "Ramen Boro"
-    assert data["status"] == "Pending"
+    assert data["status"] == "Received"
+    assert data["reference_code"].startswith("JLD-")
     assert data["urgency_score"] >= 90.0  # Chest (75) + Medical (25) = 100
     assert data["is_simulated"] is True
+    assert len(data["timeline"]) == 1
+    assert data["timeline"][0]["to_status"] == "Received"
 
 
 def test_api_get_sos_triage_dashboard(client):
@@ -200,11 +263,11 @@ def test_api_get_sos_triage_dashboard(client):
     first_item = data["queue"][0]
     assert first_item["queue_position"] == 1
     assert "priority_level" in first_item
+    assert "allowed_next_statuses" in first_item
 
 
 def test_api_patch_sos_status(client):
-    """Test PATCH /sos/{id}/status endpoint."""
-    # Create an SOS first
+    """Test PATCH /sos/{id}/status enforces allowed transitions and persists updated_by."""
     res = client.post("/sos", json={
         "citizen_name": "Test Citizen Dispatch",
         "phone": "+91-99999-12345",
@@ -219,15 +282,26 @@ def test_api_patch_sos_status(client):
     })
     sos_id = res.json()["id"]
 
-    # Dispatch team
+    # Invalid jump Received -> Resolved returns 400
+    bad_res = client.patch(f"/sos/{sos_id}/status", json={
+        "status": "Resolved",
+        "updated_by": "Duty Officer",
+    })
+    assert bad_res.status_code == 400
+    assert "Invalid transition" in bad_res.json()["detail"]
+
+    # Valid transition Received -> Team assigned (demo)
     patch_res = client.patch(f"/sos/{sos_id}/status", json={
-        "status": "Dispatched",
-        "assigned_team": "SDRF Unit 1",
+        "status": "Team assigned (demo)",
+        "updated_by": "Duty Officer",
+        "assigned_team": "SDRF Boat Unit 1",
         "estimated_eta_min": 20,
-        "notes": "Dispatched boat team"
+        "notes": "Demo team assigned"
     })
     assert patch_res.status_code == 200
     updated = patch_res.json()
-    assert updated["status"] == "Dispatched"
-    assert updated["assigned_team"] == "SDRF Unit 1"
+    assert updated["status"] == "Team assigned (demo)"
+    assert updated["updated_by"] == "Duty Officer"
+    assert updated["assigned_team"] == "SDRF Boat Unit 1"
     assert updated["estimated_eta_min"] == 20
+    assert len(updated["timeline"]) == 2

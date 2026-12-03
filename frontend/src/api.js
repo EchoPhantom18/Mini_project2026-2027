@@ -120,11 +120,15 @@ export async function fetchSOSTriage(status = null, priority = null, district = 
   return res.json();
 }
 
-export async function updateSOSStatus(id, status, assignedTeam = null, etaMin = null, notes = null) {
+export async function updateSOSStatus(
+  id,
+  { status, updated_by = "Authority Duty Officer", assigned_team = null, estimated_eta_min = null, notes = null }
+) {
   const payload = {
     status,
-    assigned_team: assignedTeam,
-    estimated_eta_min: etaMin ? parseInt(etaMin, 10) : null,
+    updated_by,
+    assigned_team,
+    estimated_eta_min: estimated_eta_min ? parseInt(estimated_eta_min, 10) : null,
     notes
   };
 
