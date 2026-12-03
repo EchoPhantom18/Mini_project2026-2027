@@ -131,6 +131,14 @@ export default function App() {
 
   // Citizen 3-step guided flow state
   const [citizenStep, setCitizenStep] = useState(1);
+  const [isTrackingSOS, setIsTrackingSOS] = useState(false);
+  const [trackedReferenceCode, setTrackedReferenceCode] = useState(() => {
+    try {
+      return localStorage.getItem('jaldhrishti_last_sos_code') || '';
+    } catch {
+      return '';
+    }
+  });
   const [userLocation, setUserLocation] = useState(null);
   const [userAreaRisk, setUserAreaRisk] = useState(null);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -515,6 +523,14 @@ export default function App() {
   // Submit Citizen SOS
   const handleSubmitSOS = async (data) => {
     const res = await submitSOS(data);
+    if (res?.reference_code) {
+      setTrackedReferenceCode(res.reference_code);
+      try {
+        localStorage.setItem('jaldhrishti_last_sos_code', res.reference_code);
+      } catch {
+        // Ignore storage errors
+      }
+    }
     const updatedTriage = await fetchSOSTriage().catch(() => null);
     if (updatedTriage) {
       setTriageData(updatedTriage);
@@ -522,6 +538,21 @@ export default function App() {
     }
     setRecenterCoords([data.lat, data.lon]);
     return res;
+  };
+
+  const handleOpenSOSTracker = (code = '') => {
+    const clean = (code || '').trim().toUpperCase();
+    if (clean) {
+      setTrackedReferenceCode(clean);
+      try {
+        localStorage.setItem('jaldhrishti_last_sos_code', clean);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    setActiveTab('citizen');
+    setIsSOSModalOpen(false);
+    setIsTrackingSOS(true);
   };
 
   // Update SOS Demo Lifecycle (Authority) — persists first, refreshes from server, surfaces errors
@@ -700,6 +731,10 @@ export default function App() {
               onOpenHowCalculated={() => setIsHowCalculatedOpen(true)}
               activeScenario={activeScenario}
               onStartOver={handleStartOver}
+              isTrackingSOS={isTrackingSOS}
+              trackedReferenceCode={trackedReferenceCode}
+              onOpenTracker={() => setIsTrackingSOS(true)}
+              onCloseTracker={() => setIsTrackingSOS(false)}
             />
           ) : (
             <AuthorityPanel
@@ -767,6 +802,7 @@ export default function App() {
         isOpen={isSOSModalOpen}
         onClose={() => setIsSOSModalOpen(false)}
         onSubmitSOS={handleSubmitSOS}
+        onTrackRequest={handleOpenSOSTracker}
       />
 
       {/* First-Visit 3-Screen Welcome Guide */}

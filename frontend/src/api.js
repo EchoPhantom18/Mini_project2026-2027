@@ -145,6 +145,16 @@ export async function updateSOSStatus(
   return res.json();
 }
 
+export async function trackSOSRequest(referenceCode) {
+  const clean = (referenceCode || "").trim().toUpperCase();
+  const res = await fetch(`${API_BASE}/sos/track/${encodeURIComponent(clean)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Reference code not found. Check your code or submit a new demo SOS.");
+  }
+  return res.json();
+}
+
 export async function fetchSimulationPresets() {
   const res = await fetch(`${API_BASE}/simulate/presets`);
   if (!res.ok) throw new Error("Failed to load simulation presets");

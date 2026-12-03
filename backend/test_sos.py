@@ -305,3 +305,48 @@ def test_api_patch_sos_status(client):
     assert updated["assigned_team"] == "SDRF Boat Unit 1"
     assert updated["estimated_eta_min"] == 20
     assert len(updated["timeline"]) == 2
+
+
+def test_api_citizen_track_reference_code(client):
+    """Test GET /sos/track/{reference_code} returns timeline without PII and rejects invalid codes."""
+    post_res = client.post("/sos", json={
+        "citizen_name": "Private Citizen Name",
+        "phone": "+91-98111-22233",
+        "lat": 26.1554,
+        "lon": 91.6631,
+        "people_count": 2,
+        "has_elderly": False,
+        "has_infants": False,
+        "has_medical_emergency": False,
+        "water_depth_level": "Knee",
+        "is_simulated": True
+    })
+    assert post_res.status_code == 201
+    created = post_res.json()
+    ref_code = created["reference_code"]
+    assert ref_code.startswith("JLD-")
+
+    # Transition in authority view
+    patch_res = client.patch(f"/sos/{created['id']}/status", json={
+        "status": "Acknowledged",
+        "updated_by": "Duty Officer X",
+    })
+    assert patch_res.status_code == 200
+
+    # Track via reference code
+    track_res = client.get(f"/sos/track/{ref_code}")
+    assert track_res.status_code == 200
+    tracked = track_res.json()
+    assert tracked["reference_code"] == ref_code
+    assert tracked["status"] == "Acknowledged"
+    assert len(tracked["timeline"]) == 2
+    assert tracked["timeline"][1]["status"] == "Acknowledged"
+    assert "phone" not in tracked
+    assert "citizen_name" not in tracked
+    assert tracked["demo_notice"] == "Demo status. No team is dispatched. In a real emergency, call 112."
+
+    # Invalid / wrong reference codes must be rejected with 404
+    bad1 = client.get("/sos/track/WRONG-CODE-999")
+    assert bad1.status_code == 404
+    bad2 = client.get(f"/sos/track/{created['id']}")
+    assert bad2.status_code == 404

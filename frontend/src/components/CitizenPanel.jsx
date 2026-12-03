@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getRiskToken, getVerificationToken, PROVENANCE_BADGE } from '../tokens/statusTokens';
 import CitizenStep1Overview from './CitizenStep1Overview';
+import CitizenTrackRequest from './CitizenTrackRequest';
 
 const QUICK_PLACES = [
   { name: 'Paltan Bazaar', lat: 26.1812, lon: 91.7510 },
@@ -59,7 +60,11 @@ export default function CitizenPanel({
   onShowShortestRoute,
   onOpenHowCalculated,
   activeScenario,
-  onStartOver
+  onStartOver,
+  isTrackingSOS = false,
+  trackedReferenceCode = '',
+  onOpenTracker,
+  onCloseTracker
 }) {
   const [stepsOpen, setStepsOpen] = useState(false);
 
@@ -117,13 +122,24 @@ export default function CitizenPanel({
       <div className="px-4 pt-2.5 pb-2 border-b border-line bg-canvas shrink-0">
         <div className="flex items-center justify-between gap-2 mb-1.5">
           <span className="text-xs font-semibold text-brand tabular-nums">
-            {step}/3
+            {isTrackingSOS ? 'SOS tracker' : `${step}/3`}
           </span>
-          {activeScenario?.isSimulated && (
-            <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${PROVENANCE_BADGE.simulated}`}>
-              Simulated
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {activeScenario?.isSimulated && (
+              <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${PROVENANCE_BADGE.simulated}`}>
+                Simulated
+              </span>
+            )}
+            {!isTrackingSOS && onOpenTracker && (
+              <button
+                type="button"
+                onClick={onOpenTracker}
+                className="text-xs font-medium text-brand hover:text-brand-hover underline underline-offset-2"
+              >
+                Track my request
+              </button>
+            )}
+          </div>
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           {[1, 2, 3].map((s) => (
@@ -139,6 +155,13 @@ export default function CitizenPanel({
 
       {/* Main Step Content */}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3 flex flex-col justify-between gap-3">
+        {isTrackingSOS ? (
+          <CitizenTrackRequest
+            initialCode={trackedReferenceCode}
+            onBack={onCloseTracker}
+          />
+        ) : (
+        <>
         {/* ================= STEP 1: WHERE ARE YOU? ================= */}
         {step === 1 && (
           <div className="space-y-3.5">
@@ -202,6 +225,11 @@ export default function CitizenPanel({
                   Change
                 </button>
               </div>
+              {locationError && (
+                <p className="text-[11px] text-ink-muted leading-snug">
+                  {locationError}
+                </p>
+              )}
             </div>
 
             {/* Score Card */}
@@ -521,6 +549,8 @@ export default function CitizenPanel({
               </div>
             )}
           </div>
+        )}
+        </>
         )}
       </div>
 

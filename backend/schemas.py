@@ -185,6 +185,24 @@ class SOSStatusHistoryItem(BaseModel):
     note: Optional[str] = None
 
 
+class SOSTrackTimelineItem(BaseModel):
+    """Sanitized status transition item exposed to Citizen request tracker."""
+    status: str
+    changed_at: Optional[str] = None
+    updated_by: str
+
+
+class SOSTrackResponse(BaseModel):
+    """Privacy-preserving citizen tracking response scoped strictly by reference code."""
+    reference_code: str
+    status: str
+    assigned_team: Optional[str] = None
+    estimated_eta_min: Optional[int] = None
+    updated_at: Optional[str] = None
+    timeline: List[SOSTrackTimelineItem] = []
+    demo_notice: str = "Demo status. No team is dispatched. In a real emergency, call 112."
+
+
 class SOSResponse(BaseModel):
     """Stored SOS rescue request."""
     id: int

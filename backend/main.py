@@ -42,6 +42,7 @@ from backend.schemas import (
     ShelterRecommendationResponse,
     SOSTriageUpdateRequest,
     SOSTriageResponse,
+    SOSTrackResponse,
     SimulationRequest,
     SimulationResponse,
     SimulationPreset
@@ -754,6 +755,55 @@ def get_sos_triage_dashboard(
         return triage_data
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch triage queue: {str(e)}")
+
+
+@app.get("/sos/track/{reference_code}", response_model=SOSTrackResponse, tags=["SOS Management"])
+def track_citizen_sos_request(
+    reference_code: str,
+    db: Session = Depends(get_db)
+):
+    """
+    Privacy-scoped citizen SOS tracking endpoint looked up strictly by reference code.
+    Returns status timeline without exposing phone numbers, names, or other requests.
+    """
+    norm_code = (reference_code or "").strip().upper()
+    if not norm_code or not norm_code.startswith("JLD-") or len(norm_code) < 8:
+        raise HTTPException(
+            status_code=404,
+            detail="Reference code not found. Check your code or submit a new demo SOS."
+        )
+
+    req = db.query(SOSRequest).filter(SOSRequest.reference_code == norm_code).first()
+    if not req:
+        raise HTTPException(
+            status_code=404,
+            detail="Reference code not found. Check your code or submit a new demo SOS."
+        )
+
+    timeline = [
+        {
+            "status": h.to_status,
+            "changed_at": h.changed_at.isoformat() if h.changed_at else None,
+            "updated_by": "Citizen submission" if h.updated_by == "citizen_submission" else h.updated_by,
+        }
+        for h in (req.history or [])
+    ]
+    if not timeline:
+        timeline = [{
+            "status": req.status,
+            "changed_at": (req.updated_at or req.created_at).isoformat() if (req.updated_at or req.created_at) else None,
+            "updated_by": req.updated_by or "Control room",
+        }]
+
+    return {
+        "reference_code": req.reference_code,
+        "status": req.status,
+        "assigned_team": req.assigned_team,
+        "estimated_eta_min": req.estimated_eta_min,
+        "updated_at": req.updated_at.isoformat() if req.updated_at else None,
+        "timeline": timeline,
+        "demo_notice": "Demo status. No team is dispatched. In a real emergency, call 112."
+    }
 
 
 @app.get("/sos/{sos_id}", response_model=SOSResponse, tags=["SOS Management"])

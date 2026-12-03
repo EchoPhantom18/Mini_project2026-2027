@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertOctagon, X, LifeBuoy, MapPin, ShieldAlert } from 'lucide-react';
+import { AlertOctagon, X, LifeBuoy, MapPin, ShieldAlert, Copy, Check } from 'lucide-react';
 
-export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
+export default function SOSModal({ isOpen, onClose, onSubmitSOS, onTrackRequest }) {
+  const [copiedCode, setCopiedCode] = useState(false);
   const [citizenName, setCitizenName] = useState('');
   const [phone, setPhone] = useState('');
   const [lat, setLat] = useState('26.1554');
@@ -61,9 +62,10 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
         has_infants: hasInfants,
         has_medical_emergency: hasMedical,
         notes: notes || undefined,
-        is_simulated: false
+        is_simulated: true
       });
       setSubmittedResult(res);
+      setCopiedCode(false);
     } catch (err) {
       const msg = err?.message;
       setSubmitError(
@@ -135,25 +137,63 @@ export default function SOSModal({ isOpen, onClose, onSubmitSOS }) {
                 <LifeBuoy className="w-6 h-6" />
               </div>
               <h4 className="font-bold text-lg text-ink">SOS request recorded (demo)</h4>
-              <p className="text-ink-muted text-sm">
-                Added to the demo authority rescue queue. Real emergency services were not contacted.
+              <p className="text-ink-muted text-xs sm:text-sm">
+                Demo prototype. This does not contact real emergency services. In a real emergency, call{' '}
+                <a href="tel:112" className="underline font-bold text-brand">112</a>.
               </p>
-              <div className="bg-canvas p-3.5 rounded-panel border border-line text-left space-y-1.5 font-mono text-xs text-ink">
-                <div>Request ID: <span className="font-bold">#{submittedResult.id}</span></div>
-                <div>Urgency score (demo): <span className="text-emergency font-bold">{submittedResult.urgency_score}/100</span></div>
-                <div>Status: <span className="font-semibold">{submittedResult.status}</span></div>
-                <div>Water depth: <span>{submittedResult.water_depth_level}</span></div>
+              <div className="bg-canvas p-3.5 rounded-panel border border-line text-left space-y-2 text-xs text-ink">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-line">
+                  <div>
+                    <div className="text-[11px] text-ink-muted">Reference code</div>
+                    <div className="font-mono font-bold text-sm text-brand">
+                      {submittedResult.reference_code || `#${submittedResult.id}`}
+                    </div>
+                  </div>
+                  {submittedResult.reference_code && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(submittedResult.reference_code).catch(() => {});
+                        setCopiedCode(true);
+                      }}
+                      className="px-2 py-1 rounded-control border border-line bg-surface hover:bg-subtle text-ink text-xs font-medium inline-flex items-center gap-1"
+                    >
+                      {copiedCode ? <Check className="w-3.5 h-3.5 text-[#047857]" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="font-mono space-y-1">
+                  <div>Urgency score (demo): <span className="text-emergency font-bold">{submittedResult.urgency_score}/100</span></div>
+                  <div>Status: <span className="font-semibold">{submittedResult.status}</span></div>
+                  <div>Water depth: <span>{submittedResult.water_depth_level}</span></div>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSubmittedResult(null);
-                  onClose();
-                }}
-                className="mt-2 w-full min-h-[44px] py-2.5 bg-subtle hover:bg-line/60 text-ink rounded-control font-semibold border border-line transition-colors"
-              >
-                Close window
-              </button>
+              <div className="flex flex-col gap-2 pt-1">
+                {submittedResult.reference_code && onTrackRequest && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = submittedResult.reference_code;
+                      setSubmittedResult(null);
+                      onTrackRequest(code);
+                    }}
+                    className="w-full min-h-[44px] py-2.5 bg-brand hover:bg-brand-hover text-white rounded-control font-semibold transition-colors"
+                  >
+                    Track my request
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedResult(null);
+                    onClose();
+                  }}
+                  className="w-full min-h-[40px] py-2 bg-subtle hover:bg-line/60 text-ink rounded-control font-semibold border border-line transition-colors"
+                >
+                  Close window
+                </button>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3.5">
