@@ -80,8 +80,10 @@ class Shelter(Base):
     verification_status = Column(String(32), default="unverified", nullable=False, index=True)  # unverified, verified, stale
     verified_by = Column(String(64), nullable=True)
     verified_at = Column(DateTime, nullable=True)
+    verified_date = Column(String(16), nullable=True)
     verification_source = Column(String(128), nullable=True)
     verification_note = Column(Text, nullable=True)
+    verification_is_demo = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships
@@ -106,8 +108,10 @@ class Shelter(Base):
             "verification_status": self.verification_status or "unverified",
             "verified_by": self.verified_by,
             "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "verified_date": self.verified_date or (self.verified_at.strftime("%Y-%m-%d") if self.verified_at else None),
             "verification_source": self.verification_source,
             "verification_note": self.verification_note,
+            "verification_is_demo": bool(self.verification_is_demo),
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
@@ -214,8 +218,10 @@ class VerificationLog(Base):
     action = Column(String(32), nullable=False)  # verify, unverify
     by = Column(String(64), nullable=False)
     at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    verified_date = Column(String(16), nullable=True)
     source = Column(String(128), nullable=True)
     note = Column(Text, nullable=True)
+    is_demo = Column(Boolean, default=False, nullable=False)
 
     def to_dict(self):
         return {
@@ -225,7 +231,9 @@ class VerificationLog(Base):
             "action": self.action,
             "by": self.by,
             "at": self.at.isoformat() if self.at else None,
+            "verified_date": self.verified_date,
             "source": self.source,
-            "note": self.note
+            "note": self.note,
+            "is_demo": bool(self.is_demo)
         }
 

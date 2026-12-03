@@ -91,10 +91,25 @@ export default function CitizenPanel({
         (topShelter?.route_to_shelter?.geojson ? topShelter.route_to_shelter : null);
   const routeSteps = activeRouteSummary?.steps || [];
 
-  const shelterVerStatus = topShelter?.data_status || topShelter?.verification_status;
+  const shelterVerStatus = topShelter?.data_status || topShelter?.verification_status || 'unverified';
   const verifyTok = getVerificationToken(shelterVerStatus);
   const verificationSource =
     topShelter?.verification_source || matchedFullShelter?.verification_source || null;
+  const verifiedBy =
+    topShelter?.verified_by || matchedFullShelter?.verified_by || null;
+  const verifiedDate =
+    topShelter?.verified_date || matchedFullShelter?.verified_date || null;
+  const verificationIsDemo = Boolean(
+    topShelter?.verification_is_demo || matchedFullShelter?.verification_is_demo
+  );
+  const verificationReason =
+    topShelter?.verification_reason ||
+    matchedFullShelter?.verification_reason ||
+    ((shelterVerStatus || '').toLowerCase() === 'verified'
+      ? `Verified by ${verifiedBy || 'n/a'} on ${verifiedDate || 'n/a'}, source ${verificationSource || 'n/a'}`
+      : (shelterVerStatus || '').toLowerCase() === 'stale'
+      ? `Verified by ${verifiedBy || 'n/a'} on ${verifiedDate || 'n/a'}, source ${verificationSource || 'n/a'} (Stale)`
+      : 'No verification record yet');
   const hasVerifiedSource =
     (shelterVerStatus || '').toLowerCase() === 'verified' && Boolean(verificationSource);
 
@@ -376,10 +391,18 @@ export default function CitizenPanel({
                             {topShelter.status}
                           </span>
                         )}
+                        {verificationIsDemo && (
+                          <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${PROVENANCE_BADGE.demo}`}>
+                            Demo
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-sm sm:text-base font-bold text-ink leading-snug mt-1 break-words">
                         {topShelter.name}
                       </h3>
+                      <p className="text-[11px] text-ink-muted leading-snug mt-0.5">
+                        {verificationReason}
+                      </p>
                     </div>
                   </div>
 

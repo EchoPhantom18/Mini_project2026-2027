@@ -161,6 +161,16 @@ def init_db():
                 conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_source VARCHAR(128)"))
             if "verification_note" not in shelter_cols:
                 conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_note TEXT"))
+            if "verified_date" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verified_date VARCHAR(16)"))
+            if "verification_is_demo" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_is_demo BOOLEAN DEFAULT 0 NOT NULL"))
+
+            verlog_cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(verification_log)")).fetchall()]
+            if "verified_date" not in verlog_cols:
+                conn.execute(sa.text("ALTER TABLE verification_log ADD COLUMN verified_date VARCHAR(16)"))
+            if "is_demo" not in verlog_cols:
+                conn.execute(sa.text("ALTER TABLE verification_log ADD COLUMN is_demo BOOLEAN DEFAULT 0 NOT NULL"))
             conn.commit()
     print(f"[DB] Initialized database tables on {eng.url.drivername}")
 

@@ -1108,6 +1108,16 @@ export default React.memo(function MapViewer({
                         {vTok.label}
                       </span>
                     )}
+                    {(shelter.verification_is_demo || validShelters.find((s) => s.id === shelter.id)?.verification_is_demo) && (
+                      <span className={`inline-block px-2 py-0.5 rounded-control text-xs font-semibold ${PROVENANCE_BADGE.demo}`}>
+                        Demo
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 text-[11px] text-ink-muted leading-snug">
+                    {shelter.verification_reason ||
+                      validShelters.find((s) => s.id === shelter.id)?.verification_reason ||
+                      'No verification record yet'}
                   </div>
                   <div className="mt-2 space-y-1 text-xs">
                     <div>

@@ -17,11 +17,16 @@ import pytest
 from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 from backend.main import app, compute_data_status
-from backend.db.session import get_session
+from backend.db.session import get_session, init_db
 from backend.db.models import Shelter, VerificationLog
 
 client = TestClient(app)
 AUTHORITY_KEY = os.getenv("AUTHORITY_API_KEY", "jaldhrishti-authority-dev-secret")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_db_schema():
+    init_db()
 
 
 def test_compute_data_status_logic():
@@ -82,11 +87,17 @@ def test_shelter_verify_and_summary_lifecycle():
     s_id = shelter.id
     session.close()
 
-    # Verify shelter
+    # Verify shelter with who/source/date + demo tag without changing capacity/occupancy
+    pre_cap = shelter.capacity
+    pre_occ = shelter.current_occupancy
+    from datetime import datetime, timedelta
+    today_str = datetime.utcnow().strftime("%Y-%m-%d")
     verify_payload = {
         "verified_by": "District Disaster Mgmt Officer",
         "source": "Physical Field Audit",
-        "note": "Generator operational, elevation confirmed at 55m"
+        "verified_date": today_str,
+        "note": "Generator operational, elevation confirmed at 55m",
+        "is_demo": True
     }
     resp = client.post(f"/api/verify/shelter/{s_id}", json=verify_payload, headers={"X-Authority-Key": AUTHORITY_KEY})
     assert resp.status_code == 200
@@ -95,6 +106,17 @@ def test_shelter_verify_and_summary_lifecycle():
     assert data["entity"]["verification_status"] == "verified"
     assert data["entity"]["data_status"] == "verified"
     assert data["entity"]["verified_by"] == "District Disaster Mgmt Officer"
+    assert data["entity"]["verified_date"] == today_str
+    assert data["entity"]["verification_is_demo"] is True
+    assert "Verified by District Disaster Mgmt Officer" in data["entity"]["verification_reason"]
+    assert data["entity"]["capacity"] == pre_cap
+    assert data["entity"]["current_occupancy"] == pre_occ
+
+    # Check staleness flips cleanly when using a deterministic test clock past STALE_AFTER_DAYS
+    from backend.shelters.verification import compute_data_status
+    verified_at_dt = datetime.fromisoformat(data["entity"]["verified_at"])
+    assert compute_data_status("verified", verified_at_dt, stale_days=7, now=verified_at_dt + timedelta(days=2)) == "verified"
+    assert compute_data_status("verified", verified_at_dt, stale_days=7, now=verified_at_dt + timedelta(days=8)) == "stale"
 
     # Check summary
     sum_resp = client.get("/api/verification/summary?district=Kamrup Metropolitan")
@@ -109,6 +131,7 @@ def test_shelter_verify_and_summary_lifecycle():
     assert len(hist) >= 1
     assert hist[0]["action"] == "verify"
     assert hist[0]["by"] == "District Disaster Mgmt Officer"
+    assert hist[0]["is_demo"] is True
 
     # Unverify shelter
     unverify_payload = {
@@ -120,6 +143,7 @@ def test_shelter_verify_and_summary_lifecycle():
     unv_data = unv_resp.json()
     assert unv_data["entity"]["verification_status"] == "unverified"
     assert unv_data["entity"]["data_status"] == "unverified"
+    assert unv_data["entity"]["verification_reason"] == "No verification record yet"
 
     # Check audit history now has unverify action
     hist_resp2 = client.get(f"/api/verification/history/shelter/{s_id}")

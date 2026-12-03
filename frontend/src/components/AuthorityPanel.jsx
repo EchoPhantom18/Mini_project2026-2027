@@ -131,6 +131,7 @@ export default function AuthorityPanel({
   onUpdateSOSStatus,
   zonesGeoJSON,
   shelters = [],
+  onSheltersUpdated,
   teams = [],
   presets = [],
   onRunSimulation,
@@ -184,11 +185,14 @@ export default function AuthorityPanel({
   // Verification modal & form state
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [targetShelter, setTargetShelter] = useState(null);
-  const [verifierName, setVerifierName] = useState('District Disaster Mgmt Officer');
-  const [verifierSource, setVerifierSource] = useState('Field Inspection (DDMA/SDRF)');
-  const [verifierNote, setVerifierNote] = useState('Location & elevation confirmed. Shelter operational.');
+  const [verifierName, setVerifierName] = useState('');
+  const [verifierSource, setVerifierSource] = useState('');
+  const [verifiedDate, setVerifiedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [verifierNote, setVerifierNote] = useState('');
+  const [verifyIsDemo, setVerifyIsDemo] = useState(false);
   const [authorityKey, setAuthorityKey] = useState(DEFAULT_AUTHORITY_KEY);
   const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
 
   // Verification audit history state
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
@@ -209,6 +213,8 @@ export default function AuthorityPanel({
   const handleOpenVerify = (s, e) => {
     if (e) e.stopPropagation();
     setTargetShelter(s);
+    setVerifyError('');
+    setVerifiedDate(new Date().toISOString().slice(0, 10));
     setVerifyModalOpen(true);
   };
 
@@ -216,6 +222,7 @@ export default function AuthorityPanel({
     e.preventDefault();
     if (!targetShelter) return;
     setVerifyLoading(true);
+    setVerifyError('');
     try {
       const res = await verifyEntity(
         'shelter',
@@ -223,18 +230,21 @@ export default function AuthorityPanel({
         {
           verified_by: verifierName,
           source: verifierSource,
-          note: verifierNote
+          verified_date: verifiedDate,
+          note: verifierNote,
+          is_demo: verifyIsDemo
         },
         authorityKey
       );
       setLocalShelters((prev) =>
         prev.map((item) => (item.id === targetShelter.id ? res.entity : item))
       );
+      if (onSheltersUpdated) await onSheltersUpdated();
       setVerifyModalOpen(false);
       setToastMessage(`Verified shelter #${targetShelter.id} (${targetShelter.name})`);
       setTimeout(() => setToastMessage(''), 3500);
     } catch (err) {
-      alert(`Verification failed: ${err.message}`);
+      setVerifyError(err.message || 'Verification failed');
     } finally {
       setVerifyLoading(false);
     }
@@ -248,7 +258,7 @@ export default function AuthorityPanel({
         'shelter',
         s.id,
         {
-          by: verifierName || 'DDMA Lead',
+          by: verifierName.trim() || 'Authority Duty Officer',
           note: 'Verification revoked by authority'
         },
         authorityKey
@@ -256,6 +266,7 @@ export default function AuthorityPanel({
       setLocalShelters((prev) =>
         prev.map((item) => (item.id === s.id ? res.entity : item))
       );
+      if (onSheltersUpdated) await onSheltersUpdated();
       setToastMessage(`Revoked verification for shelter #${s.id}`);
       setTimeout(() => setToastMessage(''), 3500);
     } catch (err) {
@@ -1099,32 +1110,30 @@ export default function AuthorityPanel({
                           </div>
                         </div>
 
-                        <span className={`px-2 py-0.5 rounded-control text-xs font-semibold inline-flex items-center gap-1 shrink-0 ${vTok.badgeClass}`}>
-                          {vTok.key === 'verified' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          ) : vTok.key === 'stale' ? (
-                            <Clock className="w-3.5 h-3.5" />
-                          ) : (
-                            <ShieldAlert className="w-3.5 h-3.5" />
+                        <div className="flex items-center gap-1 shrink-0">
+                          {s.verification_is_demo && (
+                            <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${PROVENANCE_BADGE.demo}`}>
+                              Demo
+                            </span>
                           )}
-                          <span>{vTok.label}</span>
-                        </span>
+                          <span className={`px-2 py-0.5 rounded-control text-xs font-semibold inline-flex items-center gap-1 ${vTok.badgeClass}`}>
+                            {vTok.key === 'verified' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : vTok.key === 'stale' ? (
+                              <Clock className="w-3.5 h-3.5" />
+                            ) : (
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                            )}
+                            <span>{vTok.label}</span>
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="p-2 rounded-control bg-canvas border border-line text-xs space-y-1">
-                        <div className="flex items-center justify-between text-ink-muted flex-wrap gap-1">
-                          <span>
-                            Verified by: <b className="text-ink">{s.verified_by || 'Unrecorded'}</b>
-                          </span>
-                          {s.verified_at && (
-                            <span className="tabular-nums">{new Date(s.verified_at).toLocaleDateString()}</span>
-                          )}
-                        </div>
-                        {s.verification_source && (
-                          <div className="text-ink-muted">
-                            Source: <b className="text-ink">{s.verification_source}</b>
-                          </div>
-                        )}
+                      <div className="p-2 rounded-control bg-canvas border border-line text-xs text-ink-muted">
+                        {s.verification_reason ||
+                          (isVerified
+                            ? `Verified by ${s.verified_by || 'n/a'} on ${s.verified_date || 'n/a'}, source ${s.verification_source || 'n/a'}`
+                            : 'No verification record yet')}
                       </div>
 
                       <div className="space-y-1">
@@ -1536,7 +1545,20 @@ export default function AuthorityPanel({
               </div>
 
               <div>
-                <label htmlFor="verify-notes" className="font-semibold text-ink block mb-1">Inspection remarks</label>
+                <label htmlFor="verify-date" className="font-semibold text-ink block mb-1">Verification date *</label>
+                <input
+                  id="verify-date"
+                  name="verifiedDate"
+                  type="date"
+                  required
+                  value={verifiedDate}
+                  onChange={(e) => setVerifiedDate(e.target.value)}
+                  className="w-full bg-surface border border-line rounded-control p-2 text-xs text-ink"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="verify-notes" className="font-semibold text-ink block mb-1">Inspection remarks (optional)</label>
                 <textarea
                   id="verify-notes"
                   name="verifierNote"
@@ -1547,6 +1569,22 @@ export default function AuthorityPanel({
                   className="w-full bg-surface border border-line rounded-control p-2 text-xs text-ink resize-none"
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={verifyIsDemo}
+                  onChange={(e) => setVerifyIsDemo(e.target.checked)}
+                  className="accent-brand"
+                />
+                <span>Tag record as <span className={`px-1 py-0.5 rounded-control font-semibold ${PROVENANCE_BADGE.demo}`}>Demo</span> (test/drill click)</span>
+              </label>
+
+              {verifyError && (
+                <div className="p-2.5 rounded-control bg-emergency-soft border border-emergency-border text-emergency-ink text-xs font-medium">
+                  {verifyError}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="verify-auth-key" className="font-semibold text-ink block mb-1">Authority shared-secret key *</label>

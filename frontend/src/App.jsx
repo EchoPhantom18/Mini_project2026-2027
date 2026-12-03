@@ -566,6 +566,16 @@ export default function App() {
     return updatedReq;
   };
 
+  // Refresh shelters and verification summary across both Citizen & Authority views
+  const handleRefreshShelters = useCallback(async () => {
+    const [sList, verSummary] = await Promise.all([
+      fetchShelters('Kamrup Metropolitan').catch(() => null),
+      fetchVerificationSummary('shelter', 'Kamrup Metropolitan').catch(() => null)
+    ]);
+    if (sList) setShelters(sList);
+    if (verSummary) setVerificationSummary(verSummary);
+  }, []);
+
   // Execute What-If Flood Simulation (Authority)
   const handleRunSimulation = async (rain7d, rain15d, rain30d, scenarioName) => {
     setSimulationLoading(true);
@@ -743,6 +753,7 @@ export default function App() {
               onUpdateSOSStatus={handleUpdateSOSStatus}
               zonesGeoJSON={zonesGeoJSON}
               shelters={shelters}
+              onSheltersUpdated={handleRefreshShelters}
               teams={teams}
               presets={simulationPresets}
               onRunSimulation={handleRunSimulation}

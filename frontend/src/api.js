@@ -220,14 +220,19 @@ export async function fetchAgentsStatus() {
 
 export const DEFAULT_AUTHORITY_KEY = "jaldhrishti-authority-dev-secret";
 
-export async function verifyEntity(entityType, entityId, { verified_by, source, note }, authorityKey = DEFAULT_AUTHORITY_KEY) {
+export async function verifyEntity(
+  entityType,
+  entityId,
+  { verified_by, source, verified_date, note, is_demo = false },
+  authorityKey = DEFAULT_AUTHORITY_KEY
+) {
   const res = await fetch(`${API_BASE}/api/verify/${entityType}/${entityId}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-Authority-Key": authorityKey
     },
-    body: JSON.stringify({ verified_by, source, note })
+    body: JSON.stringify({ verified_by, source, verified_date, note, is_demo })
   });
 
   if (!res.ok) {

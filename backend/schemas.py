@@ -115,8 +115,11 @@ class ShelterResponse(BaseModel):
     verification_status: str = "unverified"
     verified_by: Optional[str] = None
     verified_at: Optional[str] = None
+    verified_date: Optional[str] = None
     verification_source: Optional[str] = None
     verification_note: Optional[str] = None
+    verification_is_demo: bool = False
+    verification_reason: Optional[str] = "No verification record yet"
     data_status: Optional[str] = "unverified"
 
 
@@ -124,7 +127,12 @@ class VerifyEntityRequest(BaseModel):
     """Request payload to verify a shelter or entity."""
     verified_by: str = Field(..., min_length=2, description="Name or authority ID of verifier")
     source: str = Field(..., min_length=2, description="Verification source (e.g. DC Office, Field Inspection, SDRF)")
+    verified_date: Optional[str] = Field(
+        default=None,
+        description="Verification date (YYYY-MM-DD); required on UI/authority verify"
+    )
     note: Optional[str] = Field(default=None, description="Optional verification notes or inspection remarks")
+    is_demo: bool = Field(default=False, description="True if record was created from a test/demo click")
 
 
 class UnverifyEntityRequest(BaseModel):
@@ -141,8 +149,10 @@ class VerificationLogItem(BaseModel):
     action: str
     by: str
     at: Optional[str] = None
+    verified_date: Optional[str] = None
     source: Optional[str] = None
     note: Optional[str] = None
+    is_demo: bool = False
 
 
 class VerificationSummaryResponse(BaseModel):
@@ -375,6 +385,11 @@ class ShelterRecommendationItem(BaseModel):
     safety_warning: Optional[str] = None
     verification_status: str = "unverified"
     data_status: str = "unverified"
+    verified_by: Optional[str] = None
+    verified_date: Optional[str] = None
+    verification_source: Optional[str] = None
+    verification_is_demo: bool = False
+    verification_reason: Optional[str] = "No verification record yet"
     is_simulated: bool = False
     route_to_shelter: Optional[Dict[str, Any]] = None
 

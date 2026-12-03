@@ -51,6 +51,7 @@ from backend import model_service
 from backend.routing.router import find_safe_route
 from backend.routing.graph_service import graph_service
 from backend.shelters.recommender import recommend_shelters, MAX_DISTANCE_KM
+from backend.shelters.verification import compute_data_status, build_shelter_verification_fields
 from backend.sos.triage import (
     calculate_urgency_score,
     generate_sos_reference_code,
@@ -274,27 +275,6 @@ STALE_AFTER_DAYS = int(os.getenv("STALE_AFTER_DAYS", "7"))
 AUTHORITY_API_KEY = os.getenv("AUTHORITY_API_KEY", "jaldhrishti-authority-dev-secret")
 
 
-def compute_data_status(
-    status: Optional[str],
-    verified_at: Optional[datetime],
-    stale_days: Optional[int] = None
-) -> str:
-    """
-    Computes verification staleness at read time.
-    Returns:
-    - 'verified': Active and verified within the last STALE_AFTER_DAYS.
-    - 'stale': Verified, but older than STALE_AFTER_DAYS threshold.
-    - 'unverified': Never verified or verification revoked.
-    """
-    threshold_days = stale_days if stale_days is not None else int(os.getenv("STALE_AFTER_DAYS", "7"))
-    if not status or status.lower() != "verified" or not verified_at:
-        return "unverified"
-    age = datetime.utcnow() - verified_at
-    if age > timedelta(days=threshold_days):
-        return "stale"
-    return "verified"
-
-
 def require_authority(x_authority_key: Optional[str] = Header(None, alias="X-Authority-Key")):
     """
     Authority endpoint shared-secret authentication dependency.
@@ -331,7 +311,7 @@ def get_shelters(
     results = []
     for s in shelters:
         d = s.to_dict()
-        d["data_status"] = compute_data_status(s.verification_status, s.verified_at)
+        d.update(build_shelter_verification_fields(s))
         results.append(d)
     return results
 
@@ -350,8 +330,8 @@ def verify_entity(
 ):
     """
     Verifies an emergency entity (shelter, road, contact) by an authorized authority.
-    Records verification details and appends an entry to append-only verification_log.
-    NOTE: Shelter verification confirms existence and location only, NOT live capacity/occupancy (DEMO DATA).
+    Requires who (`verified_by`), `source`, and `verified_date` (YYYY-MM-DD).
+    Records `is_demo` when triggered from demo/test actions and NEVER modifies capacity or occupancy.
     """
     etype = entity_type.lower().strip()
     if etype not in ["shelter", "road", "contact"]:
@@ -361,11 +341,21 @@ def verify_entity(
         raise HTTPException(status_code=400, detail="verified_by is required.")
     if not payload.source or not payload.source.strip():
         raise HTTPException(status_code=400, detail="source is required.")
+    if not payload.verified_date or not payload.verified_date.strip():
+        raise HTTPException(status_code=400, detail="verified_date (YYYY-MM-DD) is required.")
+
+    raw_date = payload.verified_date.strip()
+    try:
+        parsed_date = datetime.strptime(raw_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="verified_date must be in YYYY-MM-DD format.")
 
     now = datetime.utcnow()
+    verified_at_dt = now if raw_date == now.strftime("%Y-%m-%d") else parsed_date.replace(hour=12, minute=0, second=0)
     verifier_name = payload.verified_by.strip()
     source_str = payload.source.strip()
     note_str = payload.note.strip() if payload.note else None
+    is_demo_flag = bool(payload.is_demo)
 
     if etype == "shelter":
         try:
@@ -379,9 +369,11 @@ def verify_entity(
 
         shelter.verification_status = "verified"
         shelter.verified_by = verifier_name
-        shelter.verified_at = now
+        shelter.verified_at = verified_at_dt
+        shelter.verified_date = raw_date
         shelter.verification_source = source_str
         shelter.verification_note = note_str
+        shelter.verification_is_demo = is_demo_flag
 
         # Append to append-only audit log
         log_entry = VerificationLog(
@@ -390,31 +382,34 @@ def verify_entity(
             action="verify",
             by=verifier_name,
             at=now,
+            verified_date=raw_date,
             source=source_str,
-            note=note_str
+            note=note_str,
+            is_demo=is_demo_flag,
         )
         db.add(log_entry)
         db.commit()
         db.refresh(shelter)
 
         d = shelter.to_dict()
-        d["data_status"] = "verified"
-        d["disclaimer"] = "Shelter verification confirms existence and location only; capacity and occupancy are DEMO DATA."
+        d.update(build_shelter_verification_fields(shelter))
+        d["disclaimer"] = "Shelter verification confirms existence and location only; never alters capacity or occupancy."
         return {
             "status": "success",
             "message": f"Shelter #{s_id} ({shelter.name}) verified successfully.",
             "entity": d
         }
     else:
-        # road or contact verification log
         log_entry = VerificationLog(
             entity_type=etype,
             entity_id=str(entity_id),
             action="verify",
             by=verifier_name,
             at=now,
+            verified_date=raw_date,
             source=source_str,
-            note=note_str
+            note=note_str,
+            is_demo=is_demo_flag,
         )
         db.add(log_entry)
         db.commit()
@@ -423,7 +418,7 @@ def verify_entity(
             "message": f"{etype.capitalize()} '{entity_id}' verification logged.",
             "entity_type": etype,
             "entity_id": str(entity_id),
-            "data_status": "verified"
+            "data_status": compute_data_status("verified", verified_at_dt)
         }
 
 
@@ -463,8 +458,10 @@ def unverify_entity(
         shelter.verification_status = "unverified"
         shelter.verified_by = None
         shelter.verified_at = None
+        shelter.verified_date = None
         shelter.verification_source = None
         shelter.verification_note = note_str
+        shelter.verification_is_demo = False
 
         # Append to append-only audit log
         log_entry = VerificationLog(
@@ -474,14 +471,15 @@ def unverify_entity(
             by=revoker_name,
             at=now,
             source=None,
-            note=note_str
+            note=note_str,
+            is_demo=False,
         )
         db.add(log_entry)
         db.commit()
         db.refresh(shelter)
 
         d = shelter.to_dict()
-        d["data_status"] = "unverified"
+        d.update(build_shelter_verification_fields(shelter))
         return {
             "status": "success",
             "message": f"Verification revoked for shelter #{s_id} ({shelter.name}).",
