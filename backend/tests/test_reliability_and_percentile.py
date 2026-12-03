@@ -18,7 +18,6 @@ from ml.reliability_config import (
     classify_reliability_score,
     get_district_reliability,
     RELIABILITY_THRESHOLDS,
-    FOLD_MAPPINGS,
     KAMRUP_URBAN_LIMITATION
 )
 from backend.agents.schemas import AgentQueryRequest
@@ -39,21 +38,28 @@ def test_reliability_classification_logic():
 
 
 def test_district_reliability_lookup_and_fold_sharing():
-    """Verify stored district metrics and GroupKFold cross-reference."""
-    # Kamrup Metropolitan
+    """Verify DB-stored district metrics and GroupKFold reliability (Kamrup must NOT be High)."""
+    # Kamrup Metropolitan shares Fold 4 (AUC 0.6054) -> Low (never High)
     km_rel = get_district_reliability("Kamrup Metropolitan")
-    assert km_rel["reliability_label"] == "High"
-    assert km_rel["reliability_basis"] == "district"
-    assert km_rel["metric_value"] >= 0.85
+    assert km_rel["reliability_label"] == "Low"
+    assert km_rel["reliability_label"] != "High"
+    assert km_rel["reliability_basis"] == "fold-level (shared with: Barpeta)"
+    assert km_rel["metric_value"] == 0.6054
+    assert km_rel["pr_auc"] is not None
+    assert km_rel["threshold"] == 0.5
+    assert km_rel["base_rate"] is not None
+    assert km_rel["predicted_positive_count"] is not None
     assert km_rel["fold_context"]["fold"] == 4
     assert km_rel["fold_context"]["fold_auc"] == 0.6054
     assert km_rel["fold_context"]["shared_with"] == ["Barpeta"]
     assert km_rel["fold_context"]["is_weakest_fold"] is True
     assert "URBAN WATERLOGGING LIMITATION" in km_rel["limitation_note"]
 
-    # Unknown district
+    # Unknown district with missing metrics -> Not available
     unknown = get_district_reliability("NonExistentDistrict")
     assert unknown["reliability_label"] == "Not available"
+    assert unknown["reliability_basis"] == "none"
+    assert unknown["metric_value"] is None
 
 
 def test_zones_api_reliability_and_percentile():
@@ -68,7 +74,9 @@ def test_zones_api_reliability_and_percentile():
     # Check summary
     summary = data["summary"]
     assert "reliability" in summary
-    assert summary["reliability"]["reliability_label"] == "High"
+    assert summary["reliability"]["reliability_label"] == "Low"
+    assert summary["reliability"]["reliability_label"] != "High"
+    assert summary["reliability"]["reliability_basis"] == "fold-level (shared with: Barpeta)"
     assert "urban_waterlogging_limitation" in summary
     assert "Fold 4" in summary["urban_waterlogging_limitation"]
 
@@ -80,8 +88,8 @@ def test_zones_api_reliability_and_percentile():
     assert "reliability_basis" in props
     assert "percentile_rank" in props
 
-    assert props["reliability_label"] == "High"
-    assert props["reliability_basis"] == "district"
+    assert props["reliability_label"] == "Low"
+    assert props["reliability_basis"] == "fold-level (shared with: Barpeta)"
     assert 0.0 <= props["percentile_rank"] <= 100.0
 
     # Verify percentile rank distribution across all 904 zones
@@ -100,8 +108,9 @@ def test_single_zone_api_reliability_and_percentile():
     data = resp.json()
 
     assert data["zone_id"] == "KAMP_0001"
-    assert data["reliability_label"] == "High"
-    assert data["reliability_basis"] == "district"
+    assert data["reliability_label"] == "Low"
+    assert data["reliability_label"] != "High"
+    assert data["reliability_basis"] == "fold-level (shared with: Barpeta)"
     assert data["percentile_rank"] is not None
     assert 0.0 <= data["percentile_rank"] <= 100.0
     assert "urban_waterlogging_limitation" in data

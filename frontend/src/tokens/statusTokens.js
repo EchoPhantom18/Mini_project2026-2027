@@ -173,3 +173,29 @@ export function getSosStageToken(status) {
     textClass: 'text-emergency-ink',
   };
 }
+
+export function getReliabilityToken(label) {
+  const k = (label || 'Not available').trim().toLowerCase();
+  if (k === 'high') {
+    return {
+      label: 'High',
+      badgeClass: 'bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7]',
+    };
+  }
+  if (k === 'moderate') {
+    return {
+      label: 'Moderate',
+      badgeClass: 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]',
+    };
+  }
+  if (k === 'low') {
+    return {
+      label: 'Low',
+      badgeClass: 'bg-emergency-soft text-emergency-ink border border-emergency-border',
+    };
+  }
+  return {
+    label: 'Not available',
+    badgeClass: 'bg-[#F1F5F9] text-[#334155] border border-[#94A3B8]',
+  };
+}

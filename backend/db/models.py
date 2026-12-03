@@ -244,3 +244,47 @@ class VerificationLog(Base):
             "is_demo": bool(self.is_demo)
         }
 
+
+class DistrictMetric(Base):
+    """Stored per-district and GroupKFold ML evaluation metrics."""
+    __tablename__ = "district_metrics"
+
+    district = Column(String(64), primary_key=True, index=True)
+    threshold = Column(Float, nullable=False, default=0.5)
+    total_samples = Column(Integer, nullable=False)
+    base_rate = Column(Float, nullable=False)
+    positive_count = Column(Integer, nullable=False)
+    predicted_positive_count = Column(Integer, nullable=False)
+    precision = Column(Float, nullable=False)
+    recall = Column(Float, nullable=False)
+    f1 = Column(Float, nullable=False)
+    auc = Column(Float, nullable=True)
+    pr_auc = Column(Float, nullable=True)
+    kfold_fold = Column(Integer, nullable=True)
+    kfold_auc = Column(Float, nullable=True)
+    shared_with = Column(Text, nullable=True)  # JSON array of district names sharing this fold
+    is_weakest_fold = Column(Boolean, default=False, nullable=False)
+    note = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        import json as _json
+        return {
+            "district": self.district,
+            "threshold": self.threshold,
+            "total_samples": self.total_samples,
+            "base_rate": self.base_rate,
+            "positive_count": self.positive_count,
+            "predicted_positive_count": self.predicted_positive_count,
+            "precision": self.precision,
+            "recall": self.recall,
+            "f1": self.f1,
+            "auc": self.auc,
+            "pr_auc": self.pr_auc,
+            "kfold_fold": self.kfold_fold,
+            "kfold_auc": self.kfold_auc,
+            "shared_with": _json.loads(self.shared_with) if self.shared_with else [],
+            "is_weakest_fold": bool(self.is_weakest_fold),
+            "note": self.note,
+        }
+

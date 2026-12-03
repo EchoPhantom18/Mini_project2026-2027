@@ -17,7 +17,7 @@ import {
   ChevronUp,
   Phone
 } from 'lucide-react';
-import { getRiskToken, getVerificationToken, PROVENANCE_BADGE } from '../tokens/statusTokens';
+import { getRiskToken, getVerificationToken, getReliabilityToken, PROVENANCE_BADGE } from '../tokens/statusTokens';
 import CitizenStep1Overview from './CitizenStep1Overview';
 import CitizenTrackRequest from './CitizenTrackRequest';
 
@@ -305,14 +305,26 @@ export default function CitizenPanel({
                 )}
 
                 {rel?.reliability_label && (
-                  <p className="truncate">
-                    Reliability: {rel.reliability_label}
-                    {rel.fold_context?.fold_auc != null
-                      ? ` (Fold ${rel.fold_context.fold} AUC ${Number(rel.fold_context.fold_auc).toFixed(2)})`
-                      : rel.metric_value != null
-                      ? ` (AUC ${Number(rel.metric_value).toFixed(2)})`
-                      : ''}
-                  </p>
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span>Reliability:</span>
+                      <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${getReliabilityToken(rel.reliability_label).badgeClass}`}>
+                        {rel.reliability_label}
+                      </span>
+                      <span className="text-[11px] opacity-90 truncate">
+                        {rel.fold_context?.fold_auc != null
+                          ? `(${rel.reliability_basis} · Fold ${rel.fold_context.fold} AUC ${Number(rel.fold_context.fold_auc).toFixed(3)})`
+                          : rel.metric_value != null
+                          ? `(AUC ${Number(rel.metric_value).toFixed(3)})`
+                          : ''}
+                      </span>
+                    </div>
+                    {userAreaRisk?.percentile_rank != null && (
+                      <span className="text-[11px] font-medium tabular-nums shrink-0">
+                        {Math.round(userAreaRisk.percentile_rank)}th pct
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 <p className="font-medium">

@@ -177,6 +177,63 @@ def init_db():
                 conn.execute(sa.text("ALTER TABLE verification_log ADD COLUMN verified_date VARCHAR(16)"))
             if "is_demo" not in verlog_cols:
                 conn.execute(sa.text("ALTER TABLE verification_log ADD COLUMN is_demo BOOLEAN DEFAULT 0 NOT NULL"))
+
+            # Populate district_metrics table from stored evaluation JSON files if empty
+            dm_count = conn.execute(sa.text("SELECT COUNT(*) FROM district_metrics")).scalar()
+            if not dm_count:
+                import json
+                ml_dir = Path(__file__).resolve().parent.parent.parent / "ml"
+                dist_json = ml_dir / "district_evaluation_metrics.json"
+                model_json = ml_dir / "model_evaluation_metrics.json"
+                metrics_map = {}
+                if dist_json.exists():
+                    metrics_map = json.loads(dist_json.read_text(encoding="utf-8"))
+                elif model_json.exists():
+                    metrics_map = json.loads(model_json.read_text(encoding="utf-8")).get("district_metrics", {})
+
+                fold_aucs = [
+                    (d_info.get("group_kfold") or {}).get("fold_auc")
+                    for d_info in metrics_map.values()
+                    if (d_info.get("group_kfold") or {}).get("fold_auc") is not None
+                ]
+                min_fold_auc = min(fold_aucs) if fold_aucs else None
+
+                for dist_name, d_info in metrics_map.items():
+                    gk = d_info.get("group_kfold") or {}
+                    f_auc = gk.get("fold_auc")
+                    is_weakest = bool(f_auc is not None and min_fold_auc is not None and f_auc == min_fold_auc)
+                    note_txt = (
+                        f"Fold {gk.get('fold')} was the weakest cross-validation fold in GroupKFold."
+                        if is_weakest
+                        else None
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO district_metrics "
+                            "(district, threshold, total_samples, base_rate, positive_count, predicted_positive_count, "
+                            "precision, recall, f1, auc, pr_auc, kfold_fold, kfold_auc, shared_with, is_weakest_fold, note) "
+                            "VALUES (:district, :threshold, :total_samples, :base_rate, :positive_count, :predicted_positive_count, "
+                            ":precision, :recall, :f1, :auc, :pr_auc, :kfold_fold, :kfold_auc, :shared_with, :is_weakest_fold, :note)"
+                        ),
+                        {
+                            "district": dist_name,
+                            "threshold": d_info.get("threshold", 0.5),
+                            "total_samples": d_info.get("total_samples", 0),
+                            "base_rate": d_info.get("base_rate", 0.0),
+                            "positive_count": d_info.get("positive_count", 0),
+                            "predicted_positive_count": d_info.get("predicted_positive_count", 0),
+                            "precision": d_info.get("precision", 0.0),
+                            "recall": d_info.get("recall", 0.0),
+                            "f1": d_info.get("f1", 0.0),
+                            "auc": d_info.get("auc"),
+                            "pr_auc": d_info.get("pr_auc"),
+                            "kfold_fold": gk.get("fold"),
+                            "kfold_auc": f_auc,
+                            "shared_with": json.dumps(gk.get("shared_with") or []),
+                            "is_weakest_fold": is_weakest,
+                            "note": note_txt,
+                        },
+                    )
             conn.commit()
     print(f"[DB] Initialized database tables on {eng.url.drivername}")
 
