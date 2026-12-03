@@ -159,6 +159,7 @@ def find_nearest_shelter(
         "id": best_shelter.id,
         "name": best_shelter.name,
         "distance_km": round(min_dist_m / 1000.0, 2),
+        "capacity": best_shelter.capacity,
         "available_capacity": max(0, best_shelter.capacity - best_shelter.current_occupancy),
         "contact_phone": best_shelter.contact_phone
     }
