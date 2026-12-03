@@ -84,6 +84,10 @@ class Shelter(Base):
     verification_source = Column(String(128), nullable=True)
     verification_note = Column(Text, nullable=True)
     verification_is_demo = Column(Boolean, default=False, nullable=False)
+    # Manual occupancy reporting fields (NULL until explicitly reported by authority)
+    reported_occupancy = Column(Integer, nullable=True)
+    occupancy_reported_by = Column(String(64), nullable=True)
+    occupancy_reported_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships
@@ -112,6 +116,9 @@ class Shelter(Base):
             "verification_source": self.verification_source,
             "verification_note": self.verification_note,
             "verification_is_demo": bool(self.verification_is_demo),
+            "reported_occupancy": self.reported_occupancy,
+            "occupancy_reported_by": self.occupancy_reported_by,
+            "occupancy_reported_at": self.occupancy_reported_at.isoformat() if self.occupancy_reported_at else None,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 

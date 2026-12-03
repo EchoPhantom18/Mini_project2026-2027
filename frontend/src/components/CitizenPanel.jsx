@@ -429,10 +429,29 @@ export default function CitizenPanel({
                     </div>
                     <div className="bg-surface rounded-control border border-line px-1.5 py-1.5">
                       <div className="text-sm sm:text-base font-bold text-ink tabular-nums leading-tight">
-                        {topShelter.available_capacity} beds†
+                        {topShelter.capacity ?? 'n/a'} beds†
                       </div>
-                      <div className="text-[11px] text-ink-muted">Capacity</div>
+                      <div className="text-[11px] text-ink-muted">Capacity (demo)</div>
                     </div>
+                  </div>
+
+                  {/* Occupancy line (never inferred from capacity) */}
+                  <div className="text-[11px] text-ink-muted bg-surface rounded-control border border-line px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="font-medium text-ink">Occupancy:</span>
+                    {topShelter.occupancy_status === 'reported' && topShelter.reported_occupancy != null ? (
+                      <span className="tabular-nums text-right">
+                        {topShelter.reported_occupancy} · Manually reported, as of{' '}
+                        {topShelter.occupancy_reported_at
+                          ? new Date(
+                              topShelter.occupancy_reported_at.endsWith('Z')
+                                ? topShelter.occupancy_reported_at
+                                : `${topShelter.occupancy_reported_at}Z`
+                            ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                          : 'n/a'}
+                      </span>
+                    ) : (
+                      <span>Not tracked</span>
+                    )}
                   </div>
 
                   {/* Route Mode Toggle */}

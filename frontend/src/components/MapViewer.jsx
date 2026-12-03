@@ -1121,7 +1121,25 @@ export default React.memo(function MapViewer({
                   </div>
                   <div className="mt-2 space-y-1 text-xs">
                     <div>
-                      Capacity: <b>{shelter.available_capacity} beds†</b>
+                      Capacity (demo): <b>{shelter.capacity ?? 'n/a'} beds†</b>
+                    </div>
+                    <div>
+                      Occupancy:{' '}
+                      {shelter.occupancy_status === 'reported' && shelter.reported_occupancy != null ? (
+                        <b>
+                          {shelter.reported_occupancy} (Manually reported, as of{' '}
+                          {shelter.occupancy_reported_at
+                            ? new Date(
+                                shelter.occupancy_reported_at.endsWith('Z')
+                                  ? shelter.occupancy_reported_at
+                                  : `${shelter.occupancy_reported_at}Z`
+                              ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                            : 'n/a'}
+                          )
+                        </b>
+                      ) : (
+                        <span className="text-ink-muted">Not tracked</span>
+                      )}
                     </div>
                     {(shelter.data_status || '').toLowerCase() === 'verified' &&
                       Boolean(

@@ -121,6 +121,17 @@ class ShelterResponse(BaseModel):
     verification_is_demo: bool = False
     verification_reason: Optional[str] = "No verification record yet"
     data_status: Optional[str] = "unverified"
+    reported_occupancy: Optional[int] = None
+    occupancy_reported_by: Optional[str] = None
+    occupancy_reported_at: Optional[str] = None
+    occupancy_status: str = "not_tracked"
+    occupancy_label: str = "Not tracked"
+
+
+class ShelterOccupancyReportRequest(BaseModel):
+    """Authority manual occupancy report for a shelter."""
+    reported_occupancy: Optional[int] = Field(default=None, ge=0, description="Reported headcount, or null to clear")
+    reported_by: str = Field(..., min_length=2, description="Authority reporter name or ID")
 
 
 class VerifyEntityRequest(BaseModel):
@@ -390,6 +401,11 @@ class ShelterRecommendationItem(BaseModel):
     verification_source: Optional[str] = None
     verification_is_demo: bool = False
     verification_reason: Optional[str] = "No verification record yet"
+    reported_occupancy: Optional[int] = None
+    occupancy_reported_by: Optional[str] = None
+    occupancy_reported_at: Optional[str] = None
+    occupancy_status: str = "not_tracked"
+    occupancy_label: str = "Not tracked"
     is_simulated: bool = False
     route_to_shelter: Optional[Dict[str, Any]] = None
 

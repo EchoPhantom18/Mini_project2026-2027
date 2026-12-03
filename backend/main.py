@@ -30,6 +30,7 @@ from backend.schemas import (
     BatchPredictionResponse,
     HealthResponse,
     ShelterResponse,
+    ShelterOccupancyReportRequest,
     VerifyEntityRequest,
     UnverifyEntityRequest,
     VerificationLogItem,
@@ -51,7 +52,11 @@ from backend import model_service
 from backend.routing.router import find_safe_route
 from backend.routing.graph_service import graph_service
 from backend.shelters.recommender import recommend_shelters, MAX_DISTANCE_KM
-from backend.shelters.verification import compute_data_status, build_shelter_verification_fields
+from backend.shelters.verification import (
+    compute_data_status,
+    build_shelter_verification_fields,
+    build_shelter_occupancy_fields,
+)
 from backend.sos.triage import (
     calculate_urgency_score,
     generate_sos_reference_code,
@@ -312,8 +317,50 @@ def get_shelters(
     for s in shelters:
         d = s.to_dict()
         d.update(build_shelter_verification_fields(s))
+        d.update(build_shelter_occupancy_fields(s))
         results.append(d)
     return results
+
+
+@app.post("/api/shelters/{shelter_id}/occupancy", tags=["Shelters"])
+def update_shelter_manual_occupancy(
+    shelter_id: int,
+    payload: ShelterOccupancyReportRequest,
+    db: Session = Depends(get_db),
+    auth: str = Depends(require_authority)
+):
+    """
+    Records an optional authority-entered manual occupancy report with reporter & timestamp.
+    Verification status is never altered by occupancy updates.
+    """
+    shelter = db.query(Shelter).filter(Shelter.id == shelter_id).first()
+    if not shelter:
+        raise HTTPException(status_code=404, detail=f"Shelter with id {shelter_id} not found.")
+
+    reporter = (payload.reported_by or "").strip()
+    if len(reporter) < 2:
+        raise HTTPException(status_code=400, detail="reported_by is required.")
+
+    if payload.reported_occupancy is not None:
+        if payload.reported_occupancy < 0 or payload.reported_occupancy > shelter.capacity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"reported_occupancy must be between 0 and capacity ({shelter.capacity})."
+            )
+        shelter.reported_occupancy = payload.reported_occupancy
+        shelter.occupancy_reported_by = reporter
+        shelter.occupancy_reported_at = datetime.utcnow()
+    else:
+        shelter.reported_occupancy = None
+        shelter.occupancy_reported_by = None
+        shelter.occupancy_reported_at = None
+
+    db.commit()
+    db.refresh(shelter)
+    d = shelter.to_dict()
+    d.update(build_shelter_verification_fields(shelter))
+    d.update(build_shelter_occupancy_fields(shelter))
+    return {"status": "success", "entity": d}
 
 
 # ---------------------------------------------------------------------------
@@ -393,6 +440,7 @@ def verify_entity(
 
         d = shelter.to_dict()
         d.update(build_shelter_verification_fields(shelter))
+        d.update(build_shelter_occupancy_fields(shelter))
         d["disclaimer"] = "Shelter verification confirms existence and location only; never alters capacity or occupancy."
         return {
             "status": "success",
@@ -480,6 +528,7 @@ def unverify_entity(
 
         d = shelter.to_dict()
         d.update(build_shelter_verification_fields(shelter))
+        d.update(build_shelter_occupancy_fields(shelter))
         return {
             "status": "success",
             "message": f"Verification revoked for shelter #{s_id} ({shelter.name}).",

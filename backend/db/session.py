@@ -165,6 +165,12 @@ def init_db():
                 conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verified_date VARCHAR(16)"))
             if "verification_is_demo" not in shelter_cols:
                 conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN verification_is_demo BOOLEAN DEFAULT 0 NOT NULL"))
+            if "reported_occupancy" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN reported_occupancy INTEGER"))
+            if "occupancy_reported_by" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN occupancy_reported_by VARCHAR(64)"))
+            if "occupancy_reported_at" not in shelter_cols:
+                conn.execute(sa.text("ALTER TABLE shelters ADD COLUMN occupancy_reported_at DATETIME"))
 
             verlog_cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(verification_log)")).fetchall()]
             if "verified_date" not in verlog_cols:

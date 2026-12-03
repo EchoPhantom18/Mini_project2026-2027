@@ -71,3 +71,49 @@ def build_shelter_verification_fields(
         "verification_is_demo": is_demo,
         "verification_reason": reason,
     }
+
+
+def build_shelter_occupancy_fields(
+    shelter: Any,
+    fresh_hours: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Computes read-time manual occupancy reporting state.
+    Never falls back to static seeded current_occupancy or infers occupancy from capacity.
+    """
+    threshold_hours = (
+        fresh_hours
+        if fresh_hours is not None
+        else int(os.getenv("OCCUPANCY_FRESH_HOURS", "12"))
+    )
+    rep_occ = getattr(shelter, "reported_occupancy", None)
+    rep_by = getattr(shelter, "occupancy_reported_by", None)
+    rep_at = getattr(shelter, "occupancy_reported_at", None)
+
+    if rep_occ is None or rep_at is None:
+        return {
+            "reported_occupancy": None,
+            "occupancy_reported_by": None,
+            "occupancy_reported_at": None,
+            "occupancy_status": "not_tracked",
+            "occupancy_label": "Not tracked",
+        }
+
+    ref_now = now if now is not None else datetime.utcnow()
+    if (ref_now - rep_at) > timedelta(hours=threshold_hours):
+        return {
+            "reported_occupancy": None,
+            "occupancy_reported_by": rep_by,
+            "occupancy_reported_at": rep_at.isoformat(),
+            "occupancy_status": "stale",
+            "occupancy_label": "Not reported",
+        }
+
+    return {
+        "reported_occupancy": int(rep_occ),
+        "occupancy_reported_by": rep_by,
+        "occupancy_reported_at": rep_at.isoformat(),
+        "occupancy_status": "reported",
+        "occupancy_label": f"Manually reported, as of {rep_at.strftime('%H:%M')} UTC",
+    }

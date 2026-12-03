@@ -32,6 +32,7 @@ import AIAssistantPanel from './AIAssistantPanel';
 import {
   verifyEntity,
   unverifyEntity,
+  reportShelterOccupancy,
   fetchVerificationHistory,
   fetchShelters,
   DEFAULT_AUTHORITY_KEY
@@ -194,6 +195,14 @@ export default function AuthorityPanel({
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyError, setVerifyError] = useState('');
 
+  // Manual occupancy reporting modal state
+  const [occupancyModalOpen, setOccupancyModalOpen] = useState(false);
+  const [occTargetShelter, setOccTargetShelter] = useState(null);
+  const [occCountInput, setOccCountInput] = useState('');
+  const [occReporterInput, setOccReporterInput] = useState('');
+  const [occLoading, setOccLoading] = useState(false);
+  const [occError, setOccError] = useState('');
+
   // Verification audit history state
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [historyShelter, setHistoryShelter] = useState(null);
@@ -271,6 +280,44 @@ export default function AuthorityPanel({
       setTimeout(() => setToastMessage(''), 3500);
     } catch (err) {
       alert(`Revocation failed: ${err.message}`);
+    }
+  };
+
+  const handleOpenOccupancyModal = (s, e) => {
+    if (e) e.stopPropagation();
+    setOccTargetShelter(s);
+    setOccCountInput(s.reported_occupancy != null ? String(s.reported_occupancy) : '');
+    setOccReporterInput(s.occupancy_reported_by || verifierName || '');
+    setOccError('');
+    setOccupancyModalOpen(true);
+  };
+
+  const handleConfirmOccupancy = async (e) => {
+    e.preventDefault();
+    if (!occTargetShelter) return;
+    setOccLoading(true);
+    setOccError('');
+    try {
+      const parsedCount = occCountInput.trim() === '' ? null : parseInt(occCountInput, 10);
+      const res = await reportShelterOccupancy(
+        occTargetShelter.id,
+        {
+          reported_occupancy: Number.isNaN(parsedCount) ? null : parsedCount,
+          reported_by: occReporterInput
+        },
+        authorityKey
+      );
+      setLocalShelters((prev) =>
+        prev.map((item) => (item.id === occTargetShelter.id ? res.entity : item))
+      );
+      if (onSheltersUpdated) await onSheltersUpdated();
+      setOccupancyModalOpen(false);
+      setToastMessage(`Updated occupancy report for #${occTargetShelter.id}`);
+      setTimeout(() => setToastMessage(''), 3500);
+    } catch (err) {
+      setOccError(err.message || 'Failed to update occupancy report');
+    } finally {
+      setOccLoading(false);
     }
   };
 
@@ -620,10 +667,10 @@ export default function AuthorityPanel({
                           Distance: <b className="text-ink tabular-nums">{activeSOS.nearest_shelter?.distance_km ?? 1.4} km</b>
                         </div>
                         <div>
-                          Space: <b className="text-ink tabular-nums">{activeSOS.nearest_shelter?.available_capacity ?? 400} beds (demo data)</b>
+                          Capacity (demo): <b className="text-ink tabular-nums">{activeSOS.nearest_shelter?.capacity ?? 'n/a'} beds</b>
                         </div>
                         <div>
-                          Status: <span className="font-semibold text-[#047857]">Active</span>
+                          Occupancy: <span className="font-semibold text-ink-muted">Not tracked</span>
                         </div>
                         <div>
                           Emergency: <a href="tel:112" className="text-brand underline font-semibold">112</a>
@@ -1084,10 +1131,15 @@ export default function AuthorityPanel({
                 </div>
               ) : (
                 localShelters.map((s) => {
-                  const capacity = s.capacity || 100;
-                  const occupancy = s.current_occupancy || 0;
-                  const occPct = Math.min(100, Math.round((occupancy / capacity) * 100));
+                  const capacity = s.capacity || 0;
+                  const hasFreshOccupancy = s.occupancy_status === 'reported' && s.reported_occupancy != null;
+                  const occPct = hasFreshOccupancy && capacity > 0
+                    ? Math.min(100, Math.round((s.reported_occupancy / capacity) * 100))
+                    : 0;
                   const barColor = occPct >= 85 ? 'bg-critical' : occPct >= 60 ? 'bg-moderate' : 'bg-safe';
+                  const occTimeLabel = s.occupancy_reported_at
+                    ? new Date(s.occupancy_reported_at.endsWith('Z') ? s.occupancy_reported_at : `${s.occupancy_reported_at}Z`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                    : '';
                   const isVerified = s.data_status === 'verified';
                   const vTok = getVerificationToken(s.data_status);
 
@@ -1137,24 +1189,31 @@ export default function AuthorityPanel({
                       </div>
 
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-ink-muted font-medium">Occupancy (demo)</span>
-                          <span className="font-semibold text-ink tabular-nums">
-                            {occupancy} / {capacity} ({occPct}%)
-                          </span>
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <span className="text-ink-muted font-medium">Occupancy</span>
+                          {hasFreshOccupancy ? (
+                            <span className="font-semibold text-ink tabular-nums text-right">
+                              {s.reported_occupancy} / {capacity} · Manually reported, as of {occTimeLabel}
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-ink-muted">Not reported</span>
+                          )}
                         </div>
-                        <div className="w-full h-1.5 bg-subtle rounded-control overflow-hidden">
-                          <div className={`h-full ${barColor}`} style={{ width: `${occPct}%` }} />
-                        </div>
+                        {hasFreshOccupancy && (
+                          <div className="w-full h-1.5 bg-subtle rounded-control overflow-hidden">
+                            <div className={`h-full ${barColor}`} style={{ width: `${occPct}%` }} />
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5 text-xs pt-2 border-t border-line text-ink-muted">
                         <div>
-                          Capacity: <b className="text-ink tabular-nums">{capacity} beds</b>{' '}
-                          <span className={`px-1 py-0.5 rounded-control text-xs ${PROVENANCE_BADGE.demo}`}>Demo</span>
+                          Capacity (demo): <b className="text-ink tabular-nums">{capacity || 'n/a'}</b>
                         </div>
                         <div>Elevation: <b className="text-ink tabular-nums">{s.elevation_m} m</b></div>
-                        <div>Available: <b className="text-[#047857] tabular-nums">{s.available_capacity ?? (capacity - occupancy)} beds</b></div>
+                        <div>
+                          Reporter: <b className="text-ink">{hasFreshOccupancy ? (s.occupancy_reported_by || 'n/a') : 'Not reported'}</b>
+                        </div>
                         <div>Emergency: <a href="tel:112" onClick={(e) => e.stopPropagation()} className="text-brand underline font-semibold">112</a></div>
                       </div>
 
@@ -1167,6 +1226,13 @@ export default function AuthorityPanel({
                           >
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>{isVerified ? 'Re-verify' : 'Verify'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenOccupancyModal(s, e)}
+                            className="px-2.5 py-1 rounded-control bg-surface hover:bg-subtle border border-line text-ink font-semibold text-xs transition-colors"
+                          >
+                            Report occupancy
                           </button>
                           {isVerified && (
                             <button
@@ -1616,6 +1682,96 @@ export default function AuthorityPanel({
                   className="px-4 py-2 rounded-control bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
                 >
                   {verifyLoading ? 'Logging verification...' : 'Confirm & log verification'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Occupancy Report Modal */}
+      {occupancyModalOpen && occTargetShelter && (
+        <div className="fixed inset-0 z-[2000] bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface rounded-panel max-w-sm w-full p-5 space-y-4 shadow-surface border border-line text-ink">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="font-bold text-base text-ink">Report shelter occupancy</h3>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  #{occTargetShelter.id} · {occTargetShelter.name} (Capacity (demo): {occTargetShelter.capacity})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOccupancyModalOpen(false)}
+                aria-label="Close occupancy modal"
+                className="text-ink-muted hover:text-ink p-1 rounded-control"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmOccupancy} className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="occ-count" className="font-semibold text-ink block mb-1">
+                  Manually reported headcount (blank clears to Not reported)
+                </label>
+                <input
+                  id="occ-count"
+                  type="number"
+                  min={0}
+                  max={occTargetShelter.capacity}
+                  value={occCountInput}
+                  onChange={(e) => setOccCountInput(e.target.value)}
+                  placeholder="Leave blank if untracked"
+                  className="w-full bg-surface border border-line rounded-control p-2 text-xs text-ink tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="occ-reporter" className="font-semibold text-ink block mb-1">Reported by *</label>
+                <input
+                  id="occ-reporter"
+                  type="text"
+                  required
+                  value={occReporterInput}
+                  onChange={(e) => setOccReporterInput(e.target.value)}
+                  placeholder="e.g., Camp Officer Bora"
+                  className="w-full bg-surface border border-line rounded-control p-2 text-xs text-ink"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="occ-auth-key" className="font-semibold text-ink block mb-1">Authority shared-secret key *</label>
+                <input
+                  id="occ-auth-key"
+                  type="password"
+                  required
+                  value={authorityKey}
+                  onChange={(e) => setAuthorityKey(e.target.value)}
+                  className="w-full bg-surface border border-line rounded-control p-2 text-xs font-mono text-ink"
+                />
+              </div>
+
+              {occError && (
+                <div className="p-2.5 rounded-control bg-emergency-soft border border-emergency-border text-emergency-ink text-xs font-medium">
+                  {occError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setOccupancyModalOpen(false)}
+                  className="px-3.5 py-2 rounded-control border border-line text-xs font-semibold text-ink hover:bg-subtle transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={occLoading}
+                  className="px-4 py-2 rounded-control bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
+                >
+                  {occLoading ? 'Saving...' : 'Save occupancy report'}
                 </button>
               </div>
             </form>

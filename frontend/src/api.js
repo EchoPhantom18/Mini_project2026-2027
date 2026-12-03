@@ -259,6 +259,27 @@ export async function unverifyEntity(entityType, entityId, { by, note }, authori
   return res.json();
 }
 
+export async function reportShelterOccupancy(
+  shelterId,
+  { reported_occupancy, reported_by },
+  authorityKey = DEFAULT_AUTHORITY_KEY
+) {
+  const res = await fetch(`${API_BASE}/api/shelters/${shelterId}/occupancy`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Authority-Key": authorityKey
+    },
+    body: JSON.stringify({ reported_occupancy, reported_by })
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to report occupancy");
+  }
+  return res.json();
+}
+
 export async function fetchVerificationSummary(entityType = "shelter", district = "Kamrup Metropolitan") {
   const res = await fetch(`${API_BASE}/api/verification/summary?entity_type=${entityType}&district=${encodeURIComponent(district)}`);
   if (!res.ok) throw new Error("Failed to fetch verification summary");

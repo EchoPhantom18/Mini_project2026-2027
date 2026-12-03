@@ -21,7 +21,7 @@ from backend.db.models import Shelter
 from backend.routing.graph_service import haversine_distance
 from backend import model_service
 from backend.routing.router import find_safe_route
-from backend.shelters.verification import build_shelter_verification_fields
+from backend.shelters.verification import build_shelter_verification_fields, build_shelter_occupancy_fields
 
 
 # Default multi-criteria weights (proximity-first for urban evacuation)
@@ -152,9 +152,10 @@ def recommend_shelters(
 
         avail_cap = max(0, s.capacity - s.current_occupancy)
 
-        # Compute read-time verification data_status and reason cleanly
+        # Compute read-time verification data_status and honest occupancy fields
         v_status = getattr(s, "verification_status", None) or "unverified"
         v_fields = build_shelter_verification_fields(s)
+        occ_fields = build_shelter_occupancy_fields(s)
 
         suitability, warning = calculate_shelter_suitability(
             distance_km=dist_km,
@@ -188,6 +189,7 @@ def recommend_shelters(
             "verified_by": getattr(s, "verified_by", None),
             "verification_source": getattr(s, "verification_source", None),
             **v_fields,
+            **occ_fields,
             "is_simulated": s.is_simulated or simulated,
             "route_to_shelter": None
         })

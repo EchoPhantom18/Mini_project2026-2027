@@ -152,5 +152,47 @@ def test_shelter_verify_and_summary_lifecycle():
     assert hist2[0]["action"] == "unverify"
 
 
+def test_shelter_occupancy_not_tracked_and_manual_report():
+    """Verify shelter occupancy defaults to Not tracked and supports fresh/stale manual reports."""
+    session = get_session()
+    shelter = session.query(Shelter).first()
+    assert shelter is not None
+    s_id = shelter.id
+    session.close()
+
+    # Clear manual occupancy first so baseline is guaranteed untracked
+    clr = client.post(
+        f"/api/shelters/{s_id}/occupancy",
+        json={"reported_occupancy": None, "reported_by": "Test Cleanup"},
+        headers={"X-Authority-Key": AUTHORITY_KEY},
+    )
+    assert clr.status_code == 200
+    assert clr.json()["entity"]["occupancy_status"] == "not_tracked"
+    assert clr.json()["entity"]["occupancy_label"] == "Not tracked"
+    assert clr.json()["entity"]["reported_occupancy"] is None
+
+    # Submit manual occupancy report
+    rep = client.post(
+        f"/api/shelters/{s_id}/occupancy",
+        json={"reported_occupancy": 45, "reported_by": "Camp Officer Bora"},
+        headers={"X-Authority-Key": AUTHORITY_KEY},
+    )
+    assert rep.status_code == 200
+    ent = rep.json()["entity"]
+    assert ent["occupancy_status"] == "reported"
+    assert ent["reported_occupancy"] == 45
+    assert ent["occupancy_reported_by"] == "Camp Officer Bora"
+    assert "Manually reported, as of" in ent["occupancy_label"]
+
+    # Clean up manual report back to untracked so seeded demo state stays honest
+    clr2 = client.post(
+        f"/api/shelters/{s_id}/occupancy",
+        json={"reported_occupancy": None, "reported_by": "Test Cleanup"},
+        headers={"X-Authority-Key": AUTHORITY_KEY},
+    )
+    assert clr2.status_code == 200
+    assert clr2.json()["entity"]["occupancy_label"] == "Not tracked"
+
+
 if __name__ == "__main__":
     pytest.main(["-v", "backend/tests/test_verification_api.py"])
