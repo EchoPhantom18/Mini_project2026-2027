@@ -1,7 +1,7 @@
 # JALDHRISHTI (जलदृष्टि)
 
 > **AI/ML-Powered Flood Prediction and Safe Evacuation Routing Platform**  
-> *Smart India Hackathon (SIH) Prototype — Team Enigma*
+
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB.svg?logo=python)](https://python.org)
