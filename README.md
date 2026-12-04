@@ -1,4 +1,4 @@
-# JALDHRISHTI (जलदृष्टि)
+# JALDHRISHTI
 
 > **Empirical Flood Susceptibility, Lower-Risk Evacuation Routing, and Authority Triage Platform**  
 > *Built for Assam floodplains — demonstrated in Kamrup Metropolitan (Guwahati)*
