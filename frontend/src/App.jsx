@@ -298,6 +298,7 @@ export default function App() {
 
       setUserLocation({ lat, lon, label });
       setUserAreaRisk(findNearestAreaRisk(lat, lon, zonesGeoJSON));
+      setHighlightedLandmark(null);
       setRecenterCoords([lat, lon]);
       setCitizenStep(2);
     },
@@ -491,6 +492,7 @@ export default function App() {
     setRouteError('');
     setShelterIndex(0);
     setRouteMode('safe');
+    setHighlightedLandmark(null);
   };
 
   // Authority: Safe Evacuation Route Calculation
@@ -627,6 +629,7 @@ export default function App() {
 
   const [selectedSOSId, setSelectedSOSId] = useState(null);
   const [aiHighlights, setAiHighlights] = useState(null);
+  const [highlightedLandmark, setHighlightedLandmark] = useState(null);
 
   const handleSelectSOS = (sosId) => {
     setSelectedSOSId(sosId);
@@ -647,6 +650,7 @@ export default function App() {
     setActiveTab(tab);
     setSelectedSOSId(null);
     setAiHighlights(null);
+    setHighlightedLandmark(null);
     if (tab === 'authority') {
       setUserLocation(null);
       setRouteData(null);
@@ -660,7 +664,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-full max-w-full overflow-hidden font-sans bg-canvas text-ink">
+    <div className="flex flex-col h-screen h-[100dvh] w-full max-w-full overflow-hidden font-sans bg-canvas text-ink">
       {/* Top Navbar */}
       <Navbar
         activeTab={activeTab}
@@ -709,9 +713,15 @@ export default function App() {
       )}
 
       {/* Main Workspace Layout */}
-      <div className="flex flex-col-reverse sm:flex-row flex-1 w-full min-w-0 max-w-full relative overflow-hidden">
+      <div className="flex flex-col-reverse sm:flex-row flex-1 min-h-0 w-full min-w-0 max-w-full relative overflow-hidden">
         {/* Left / Bottom Control Panel */}
-        <div className={`w-full min-w-0 max-w-full overflow-hidden ${activeTab === 'authority' ? 'sm:w-[420px]' : 'sm:w-[380px]'} h-[58vh] sm:h-full shrink-0 z-20`}>
+        <div
+          className={`w-full flex-1 min-h-0 min-w-0 max-w-full overflow-hidden ${
+            activeTab === 'authority'
+              ? 'sm:flex-none sm:w-[420px]'
+              : 'sm:flex-none sm:w-[380px] rounded-t-2xl sm:rounded-none shadow-[0_-6px_20px_rgba(15,23,42,0.12)] sm:shadow-none border-t border-line sm:border-t-0'
+          } sm:h-full shrink-0 z-20 bg-surface`}
+        >
           {activeTab === 'citizen' ? (
             <CitizenPanel
               step={citizenStep}
@@ -745,6 +755,8 @@ export default function App() {
               trackedReferenceCode={trackedReferenceCode}
               onOpenTracker={() => setIsTrackingSOS(true)}
               onCloseTracker={() => setIsTrackingSOS(false)}
+              highlightedLandmark={highlightedLandmark}
+              onHighlightLandmark={setHighlightedLandmark}
             />
           ) : (
             <AuthorityPanel
@@ -770,9 +782,10 @@ export default function App() {
         </div>
 
         {/* Right / Top Map Canvas */}
-        <div className="flex-1 min-w-0 h-[42vh] sm:h-full relative isolate z-0 overflow-hidden">
+        <div className={`w-full shrink-0 sm:shrink ${activeTab === 'authority' ? 'h-[38%]' : 'h-[36%]'} sm:flex-1 sm:h-full min-w-0 min-h-0 relative isolate z-0 overflow-hidden`}>
           <MapViewer
             viewMode={activeTab}
+            citizenStep={citizenStep}
             isSOSOpen={isSOSModalOpen}
             zonesGeoJSON={mapCompareMode === 'before' && baselineZonesGeoJSON ? baselineZonesGeoJSON : zonesGeoJSON}
             shelters={shelters}
@@ -784,6 +797,9 @@ export default function App() {
             userLocation={userLocation}
             userAreaRisk={userAreaRisk}
             onMapSelectLocation={handleMapSelectLocation}
+            onSelectPlace={handleSelectCitizenLocation}
+            highlightedLandmark={highlightedLandmark}
+            onHighlightLandmark={setHighlightedLandmark}
             onSelectZone={setSelectedZone}
             recenterCoords={recenterCoords}
             activeScenario={activeScenario}

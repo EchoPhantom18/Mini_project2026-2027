@@ -37,7 +37,7 @@ import {
   fetchShelters,
   DEFAULT_AUTHORITY_KEY
 } from '../api';
-import { PROVENANCE_BADGE, getRiskToken, getVerificationToken, getSosStageToken } from '../tokens/statusTokens';
+import { PROVENANCE_BADGE, getRiskToken, getVerificationToken, getSosDisplayLabel, getSosStageToken } from '../tokens/statusTokens';
 
 function maskPhone(phone) {
   if (!phone) return '+91-98xxx-xxx00';
@@ -475,7 +475,7 @@ export default function AuthorityPanel({
         updated_by: actor,
         ...extra
       });
-      setToastMessage(`SOS #${item.id} updated to ${nextStatus}`);
+      setToastMessage(`SOS #${item.id} updated to ${getSosDisplayLabel(nextStatus)}`);
       setTimeout(() => setToastMessage(''), 3500);
       return true;
     } catch (err) {
@@ -596,7 +596,7 @@ export default function AuthorityPanel({
                           {getSeverityMeta(activeSOS.priority_level, activeSOS.urgency_score).label}
                         </span>
                         <span className={`text-xs px-2 py-0.5 rounded-control font-semibold border ${getSosStageToken(activeSOS.status).badgeClass}`}>
-                          {activeSOS.status}
+                          {getSosDisplayLabel(activeSOS.status)}
                         </span>
                       </div>
                       <p className="text-xs text-ink-muted mt-1 flex items-center gap-2 flex-wrap">
@@ -706,7 +706,7 @@ export default function AuthorityPanel({
                         <div className="flex items-center gap-2 min-w-0">
                           <Truck className="w-4 h-4 text-[#B45309] shrink-0" />
                           <div className="min-w-0">
-                            <p className="font-bold truncate">{activeSOS.status}</p>
+                            <p className="font-bold truncate">{getSosDisplayLabel(activeSOS.status)}</p>
                             <p className="text-xs tabular-nums truncate">
                               {activeSOS.assigned_team}
                               {activeSOS.estimated_eta_min ? ` · ETA: ${activeSOS.estimated_eta_min} min (demo)` : ''}
@@ -768,7 +768,7 @@ export default function AuthorityPanel({
                               className="w-full min-h-[40px] bg-brand hover:bg-brand-hover disabled:opacity-60 text-white rounded-control text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
                             >
                               {sosUpdateLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
-                              <span>Mark En route (demo)</span>
+                              <span>Mark On the way (demo)</span>
                             </button>
                           )}
                           {nextAllowed.includes('Resolved') && (
@@ -792,7 +792,7 @@ export default function AuthorityPanel({
                         <div className="space-y-1 max-h-28 overflow-y-auto">
                           {(activeSOS.timeline || []).map((ev) => (
                             <div key={ev.id} className="flex items-center justify-between gap-2 text-[11px] text-ink-muted bg-surface px-2 py-1 rounded-control border border-line">
-                              <span className="truncate font-medium text-ink">{ev.to_status}</span>
+                              <span className="truncate font-medium text-ink">{getSosDisplayLabel(ev.to_status)}</span>
                               <span className="truncate shrink-0">
                                 {ev.updated_by} · {ev.changed_at ? new Date(ev.changed_at.endsWith('Z') ? ev.changed_at : `${ev.changed_at}Z`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'n/a'}
                               </span>
@@ -967,7 +967,7 @@ export default function AuthorityPanel({
                             )}
                             {getSosStageToken(item.status).category !== 'open' && (
                               <span className={`ml-auto font-semibold ${getSosStageToken(item.status).textClass}`}>
-                                {item.status}
+                                {getSosDisplayLabel(item.status)}
                               </span>
                             )}
                           </div>

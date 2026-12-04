@@ -1,115 +1,156 @@
 # JALDHRISHTI (जलदृष्टि)
 
-> **AI/ML-Powered Flood Prediction and Safe Evacuation Routing Platform**  
+> **Empirical Flood Susceptibility, Lower-Risk Evacuation Routing, and Authority Triage Platform**  
+> *Built for Assam floodplains — demonstrated in Kamrup Metropolitan (Guwahati)*
 
-
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB.svg?logo=python)](https://python.org)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E.svg?logo=scikitlearn)](https://scikit-learn.org)
-[![PostGIS](https://img.shields.io/badge/PostGIS-15--3.3-336791.svg?logo=postgresql)](https://postgis.net)
-[![Tests](https://img.shields.io/badge/Tests-52%2F52%20Passing-brightgreen.svg)]()
+[![React](https://img.shields.io/badge/React-18.3-61DAFB.svg?logo=react)](https://react.dev)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-Random%20Forest-F7931E.svg?logo=scikitlearn)](https://scikit-learn.org)
+[![Tests](https://img.shields.io/badge/Backend%20Tests-79%20Passing-brightgreen.svg)]()
 
 ---
 
-## 📌 Executive Summary
+## Executive Summary
 
-**JALDHRISHTI** is an end-to-end disaster management platform designed for the flood-prone floodplains of Assam, India. It combines calibrated machine learning, satellite remote sensing, hydrological analysis, and risk-weighted graph routing to provide:
+**JALDHRISHTI** is a dual-view disaster decision-support platform combining spatial machine learning, OpenStreetMap evacuation routing, shelter verification tracking, SOS dispatch triage, and guardrailed multi-agent AI analysis:
 
-1. **Hyperlocal Flood Risk Forecasting**: 0–100 empirical susceptibility index per 1 km × 1 km grid zone (20,464 zones across 7 Assam study districts) based on topography, river proximity, drainage density, and multi-day antecedent rainfall. (Never interpreted as flood probability). Includes per-district reliability badges (High/Moderate/Low) and percentile ranks.
-2. **Safe Evacuation Routing**: Dynamic Dijkstra/A* routing where road costs penalize flood susceptibility: follows mapped OSM roads; passability not verified on ground.
-3. **Emergency Shelter Recommendation & Verification**: Multi-criteria ranking prioritizing shelters by proximity, demo enclosing zone flood susceptibility, SRTM DEM elevation, and demo bed capacity. Includes an append-only verification workflow confirming physical existence/location.
-4. **Citizen SOS Distress Management & Triage**: Authority triage queue with hand-authored demo urgency scores (water depth, elderly, infants, medical emergencies, zone flood susceptibility) with rescue team dispatch management.
-5. **Multi-Agent Decision Support**: Emergency Coordinator orchestrating Flood Risk Analyst (with on-demand SHAP attribution) and Evacuation & Shelter Planner. Includes scientific guardrails and the Kamrup urban drainage limitation.
-
----
-
-## 🛰️ Datasets & Methodology (Strictly Real Data)
-
-All machine learning models are trained exclusively on authentic Earth observation and spatial datasets:
-- **NASA SRTM 30m Digital Elevation Model (DEM)**: Terrain elevation, slope, and catchment profiles.
-- **HydroSHEDS HydroRIVERS**: River centerline geometries, Euclidean distance to river, and drainage density per grid cell.
-- **CHIRPS Daily 0.05° Rainfall**: 7-day, 15-day, and 30-day antecedent cumulative monsoon precipitation.
-- **Global Flood Database v1 (MODIS)**: 27 historical flood events (2000–2018) intersecting Assam.
-- **Validation**: 5-Fold District-wise `GroupKFold` ensuring models are evaluated on unseen geographic districts.
+1. **Hyperlocal Flood Susceptibility (`0–100`)**: Scores `20,464` 1 km × 1 km zones across Assam (`904` active demo zones in Kamrup Metropolitan) using physical topography, river proximity, and multi-day antecedent rainfall, paired with district reliability disclosures and percentile ranks. *(Treated strictly as an empirical susceptibility index, never calibrated flood probability.)*
+2. **Citizen 3-Step Decision Flow**:
+   - **Step 1 (`Where are you?`)**: Real DB-backed landmark susceptibility cards (`Paltan Bazaar`, `Jalukbari`, `Dispur`), district overview strip (`shelters | verified | zones scored`), colour-blind-safe `YlOrBr` susceptibility map overlay with toggle and 4-step legend, and `Unverified` shelter boundary cues.
+   - **Step 2 (`Flood risk score`)**: Displays location score, risk band, top SHAP model drivers, rainfall basis, district reliability, and model limitations.
+   - **Step 3 (Shelters & Routing)**: Compares **Lower-risk route** vs. **Shortest** path over real Guwahati OpenStreetMap road geometries (`guwahati_roads.graphml`), with assumed `15 km/h` time estimates, verification badges, and `112` emergency links.
+3. **Authority Operations View**: Full 1 km grid inspection, SOS dispatch queue with urgency scoring, What-If rainfall simulation with before/after comparison, facility verification workflows (`/api/verify/...`), and an **Authority AI Assistant** with structured telemetry cards and map highlights.
 
 ---
 
-## 🏗️ Architecture & Modules
+## Datasets, Spatial Validation & Model Metrics
 
-```
+Models are trained on Earth observation and spatial features (`ml/build_features.py`, `ml/train.py`):
+- **NASA SRTM 30m DEM**: Elevation, slope, and topographic profile.
+- **HydroSHEDS HydroRIVERS**: River centerlines, distance to rivers, and drainage density.
+- **CHIRPS Daily `0.05°` Rainfall**: 7-day, 15-day, and 30-day antecedent cumulative precipitation.
+- **Global Flood Database v1 (MODIS)**: `27` historical flood events (2000–2018) intersecting Assam.
+
+### Measured 5-Fold Spatial `GroupKFold` Results (`ml/model_evaluation_metrics.json`)
+
+| Model | ROC-AUC | F1 | Precision | Recall | Brier Score |
+|---|---:|---:|---:|---:|---:|
+| **Random Forest (Selected)** | **0.7641** | **0.4453** | **0.3994** | **0.5033** | **0.1834** |
+| XGBoost | 0.7359 | 0.4320 | 0.3928 | 0.4800 | 0.1952 |
+
+> **Kamrup Metropolitan Caveat (Fold 4):** Held-out validation on `Barpeta` + `Kamrup Metropolitan` recorded **ROC-AUC `0.6054`**. Because physical terrain models do not monitor Guwahati street drainage blockages, this limitation is surfaced directly in both Citizen and Authority views.
+
+---
+
+## Data Provenance (Dynamic vs. Demo/Assumed)
+
+| Component | Basis | Notes |
+|---|---|---|
+| **Zone Geometry & Terrain Features** | Real spatial dataset | `20,464` Assam 1 km zones (`904` in Kamrup Metropolitan) stored in SQLite |
+| **Risk Scores & SHAP Factors** | Live ML inference | Computed dynamically via `ml/flood_risk_model.joblib` |
+| **Evacuation Road Routing** | Real OSM graph + dynamic pathing | Computed dynamically over `data/processed/guwahati_roads.graphml` |
+| **Baseline Rainfall** | Assumed monsoon defaults | Defaults to historical CHIRPS averages (`7d: 65 mm`, `15d: 145 mm`, `30d: 280 mm`); overridable via What-If simulation |
+| **Shelters & SOS Records** | Seeded SQLite demo rows | Real Guwahati landmark coordinates (`8` shelters, currently `0 verified`); initial capacities and sample SOS queue are demo-seeded |
+| **Route ETA** | Derived estimate | Computed from routed distance assuming `15 km/h` (no live traffic feed) |
+
+---
+
+## Repository Structure
+
+```text
 mini_project/
 ├── backend/
-│   ├── main.py              # FastAPI application & REST endpoints
-│   ├── model_service.py     # Sub-50ms ML inference engine
-│   ├── schemas.py           # Pydantic request/response schemas
-│   ├── db/                  # PostgreSQL / PostGIS & SQLite ORM models and seeders
-│   ├── routing/             # NetworkX A*/Dijkstra risk-weighted routing engine
-│   ├── shelters/            # Multi-criteria shelter ranking engine
-│   ├── sos/                 # Urgency scoring, prioritization & dispatch triage
-│   ├── simulation/          # What-if scenario modeling & cascade impact engine
-│   └── test_*.py            # 52 automated pytest unit & integration tests
+│   ├── main.py                      # FastAPI application & REST API endpoints
+│   ├── model_service.py             # Random Forest inference + on-demand SHAP explanations
+│   ├── schemas.py                   # Pydantic request/response schemas
+│   ├── agents/                      # Multi-agent coordinator, risk, evacuation, scenario, alert & guardrails
+│   ├── db/                          # SQLAlchemy ORM models, schema.sql, seeders & verification migration
+│   ├── routing/                     # OSM GraphML loader & risk-weighted Dijkstra/A* router
+│   ├── shelters/                    # Multi-criteria shelter recommender
+│   ├── simulation/                  # What-if rainfall rescoring & cascade impact analyzer
+│   ├── sos/                         # Urgency scoring & dispatch queue logic
+│   ├── tests/ & test_*.py           # Automated backend pytest suite (79 tests)
+├── frontend/
+│   ├── src/
+│   │   ├── App.jsx                  # Dual Citizen / Authority workspace shell
+│   │   ├── api.js                   # Typed API client for all backend endpoints
+│   │   ├── tokens/statusTokens.js   # Semantic tokens + ColorBrewer YlOrBr susceptibility ramp
+│   │   └── components/              # CitizenPanel, CitizenStep1Overview, AuthorityPanel,
+│   │                                # AIAssistantPanel, MapViewer, SOSModal, ZoneInspectorModal, etc.
+│   └── package.json                 # React 18, Vite 6, Tailwind CSS 3, Leaflet / React-Leaflet
 ├── ml/
-│   ├── config.py            # Coordinate reference systems (EPSG:32646), physical features
-│   ├── build_features.py    # Spatial feature engineering pipeline
-│   ├── train.py             # Random Forest vs XGBoost GroupKFold training & calibration
-│   └── flood_risk_model.joblib # Calibrated Random Forest model
-├── data/                    # Processed grids, SQLite database, GEE scripts
-└── docker-compose.yml       # PostGIS 15 container specification
+│   ├── config.py                    # CRS (EPSG:32646) & physical feature definitions
+│   ├── build_features.py            # Spatial feature engineering pipeline
+│   ├── train.py                     # GroupKFold training & evaluation
+│   ├── evaluate_district_metrics.py # Per-district reliability metrics generator
+│   ├── flood_risk_model.joblib      # Trained Random Forest model
+│   └── *_evaluation_metrics.json    # Saved GroupKFold & per-district metrics
+├── data/
+│   ├── jaldhrishti.db               # Pre-seeded SQLite database
+│   └── processed/                   # Processed grids & guwahati_roads.graphml
+├── docker-compose.yml               # Optional PostGIS 15 service definition
+├── .env.example                     # Optional STALE_AFTER_DAYS and AUTHORITY_API_KEY config
+└── PRESENTATION_GUIDE.md            # Panel demo walkthrough & Q&A notes
 ```
 
 ---
 
-## 🚀 Quick Start Guide
+## Quick Start
 
-### 1. Environment Setup
-
+### 1. Backend Setup & Run
 ```bash
-# Clone the repository
 git clone https://github.com/EchoPhantom18/Mini_project2026-2027.git
 cd Mini_project2026-2027
 
-# Install dependencies
-pip install fastapi uvicorn pydantic scikit-learn networkx geopandas shapely sqlalchemy pytest
-```
-
-### 2. Run the Backend API
-
-```bash
+# Activate Python 3.11+ environment with FastAPI, Uvicorn, scikit-learn, shap,
+# NetworkX, GeoPandas, Shapely, Rasterio, SQLAlchemy, Pydantic, and pytest installed.
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-Interactive Swagger API documentation will be available at:  
-👉 **`http://127.0.0.1:8000/docs`**
+- Swagger UI: **`http://127.0.0.1:8000/docs`**
+- Optional environment variables (`.env.example`):
+  - `STALE_AFTER_DAYS` (verification staleness threshold in days, default `7`)
+  - `AUTHORITY_API_KEY` (optional shared-secret header `X-Authority-Key` for verification endpoints)
+- Optional PostGIS database: `docker compose up -d`
 
-### 3. Run Automated Tests
-
+### 2. Frontend Setup & Run
 ```bash
-python -m pytest backend/ -v
+cd frontend
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
-All **52/52 tests** execute in under 10 seconds.
+- App URL: **`http://127.0.0.1:5173`**
+- Production build check: `npm run build` (`vite build`)
+
+### 3. Run Backend Tests
+```bash
+python -m pytest backend/ -q
+```
+Verified test suite status: **`79 passed`**.
 
 ---
 
-## 📡 Key API Endpoints
+## Key API Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | System health check and model status |
-| `POST` | `/predict` | Predicts 0–100 calibrated flood risk susceptibility for physical features (not a probability) |
-| `GET` | `/zones` | Returns GeoJSON FeatureCollection with demo zone risk scores, reliability badges & percentile ranks |
-| `POST` | `/route` | Computes shortest path vs flood-safe evacuation route (follows mapped OSM roads; passability not verified) |
-| `GET` | `/shelters` | Lists designated relief shelters with verification status & demo capacity |
-| `GET` | `/shelters/recommend` | Multi-criteria ranking of nearest & safest emergency shelters |
-| `POST` | `/api/verify/{type}/{id}` | Authority verification workflow logging physical facility confirmation |
-| `POST` | `/api/unverify/{type}/{id}` | Authority revocation workflow resetting facility to unverified |
-| `GET` | `/api/verification/summary` | Read-time counts of verified, stale, and unverified facilities |
-| `POST` | `/sos` | Submits emergency rescue request with hand-authored demo urgency scoring |
-| `GET` | `/sos/triage` | Priority rescue queue for emergency responders with hand-authored demo values |
-| `PATCH` | `/sos/{id}/status` | Dispatches rescue unit, sets ETA, and updates operational lifecycle |
-| `POST` | `/agents/query` | Multi-Agent AI system with on-demand SHAP and decision-support report |
-| `GET` | `/simulate/presets` | Predefined disaster drill simulation presets |
-| `POST` | `/simulate` | Executes what-if flood scenario modeling and cascade impact analysis |
-| `GET` | `/model/metrics` | Returns measured GroupKFold validation metrics and per-district metrics |
-
----
-
-
+| `GET` | `/health` | System health check and loaded ML model metadata |
+| `GET` | `/districts` | Available study districts |
+| `POST` | `/predict`, `/predict/batch` | On-demand 0–100 susceptibility inference for physical + rainfall features |
+| `GET` | `/zones`, `/zones/{zone_id}` | GeoJSON FeatureCollection / zone detail with scores, reliability & percentiles |
+| `GET` | `/shelters` | Listed emergency shelters with coordinates, verification status & demo capacity |
+| `GET` / `POST` | `/shelters/recommend` | Proximity- and susceptibility-aware emergency shelter ranking |
+| `POST` | `/api/verify/{entity_type}/{entity_id}` | Authority workflow recording facility verification |
+| `POST` | `/api/unverify/{entity_type}/{entity_id}` | Revokes facility verification state |
+| `GET` | `/api/verification/summary` | Live DB counts of total, verified, stale, and unverified facilities |
+| `GET` | `/api/verification/history/{entity_type}/{entity_id}` | Append-only audit log of verification actions |
+| `GET` / `POST` | `/sos` | List or submit SOS emergency requests with demo urgency scoring |
+| `GET` | `/sos/triage` | Urgency-sorted responder triage queue |
+| `PATCH` | `/sos/{sos_id}/status` | Update SOS status (`Pending` / `Dispatched` / `Rescued`), team & ETA |
+| `GET` / `POST` | `/route` | Compare **Lower-risk** vs. **Shortest** OSM evacuation routes |
+| `GET` | `/simulate/presets` | Predefined rainfall simulation drill scenarios |
+| `POST` | `/simulate` | Re-score zones under hypothetical rainfall and compute cascade impact |
+| `GET` | `/model/metrics` | Global GroupKFold and per-district evaluation metrics |
+| `POST` | `/agents/query` | Multi-agent Authority decision support with structured evidence & highlights |
+| `GET` | `/agents/status` | Active multi-agent capabilities and guardrail overview |
+| `POST` | `/api/alerts/review` | Copy-only Citizen alert draft validation against scientific guardrails |

@@ -17,15 +17,9 @@ import {
   ChevronUp,
   Phone
 } from 'lucide-react';
-import { getRiskToken, getVerificationToken, getReliabilityToken, PROVENANCE_BADGE } from '../tokens/statusTokens';
+import { CITIZEN_LANDMARKS, getRiskToken, getVerificationToken, getReliabilityToken, PROVENANCE_BADGE, formatReliabilityBasis, formatPercentileSummary } from '../tokens/statusTokens';
 import CitizenStep1Overview from './CitizenStep1Overview';
 import CitizenTrackRequest from './CitizenTrackRequest';
-
-const QUICK_PLACES = [
-  { name: 'Paltan Bazaar', lat: 26.1812, lon: 91.7510 },
-  { name: 'Jalukbari', lat: 26.1445, lon: 91.6631 },
-  { name: 'Dispur', lat: 26.1420, lon: 91.7898 }
-];
 
 function getRiskIcon(riskScore) {
   if (riskScore >= 75) return AlertOctagon;
@@ -64,7 +58,9 @@ export default function CitizenPanel({
   isTrackingSOS = false,
   trackedReferenceCode = '',
   onOpenTracker,
-  onCloseTracker
+  onCloseTracker,
+  highlightedLandmark = null,
+  onHighlightLandmark = null
 }) {
   const [stepsOpen, setStepsOpen] = useState(false);
 
@@ -134,12 +130,18 @@ export default function CitizenPanel({
   return (
     <div className="flex flex-col h-full min-h-0 w-full max-w-full bg-surface border-r border-line text-ink overflow-hidden font-sans text-sm sm:text-base">
       {/* Compact Step Progress Header */}
-      <div className="px-4 pt-2.5 pb-2 border-b border-line bg-canvas shrink-0">
-        <div className="flex items-center justify-between gap-2 mb-1.5">
-          <span className="text-xs font-semibold text-brand tabular-nums">
-            {isTrackingSOS ? 'SOS tracker' : `${step}/3`}
-          </span>
-          <div className="flex items-center gap-2">
+      <div className="px-4 pt-2 sm:pt-2.5 pb-2 border-b border-line bg-canvas shrink-0">
+        <div className="sm:hidden w-10 h-1 rounded-full bg-line mx-auto mb-1.5" aria-hidden="true" />
+        <div className="flex items-center justify-between gap-2 mb-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-semibold text-brand tabular-nums shrink-0">
+              {isTrackingSOS ? 'SOS tracker' : `${step}/3`}
+            </span>
+            <span className="text-xs font-semibold text-navy truncate">
+              · {zonesSummary?.district || 'Kamrup Metropolitan'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             {activeScenario?.isSimulated && (
               <span className={`px-1.5 py-0.5 rounded-control text-[11px] font-semibold ${PROVENANCE_BADGE.simulated}`}>
                 Simulated
@@ -149,7 +151,7 @@ export default function CitizenPanel({
               <button
                 type="button"
                 onClick={onOpenTracker}
-                className="text-xs font-medium text-brand hover:text-brand-hover underline underline-offset-2"
+                className="text-xs font-medium text-brand hover:text-brand-hover underline underline-offset-2 whitespace-nowrap"
               >
                 Track my request
               </button>
@@ -169,7 +171,10 @@ export default function CitizenPanel({
       </div>
 
       {/* Main Step Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3 flex flex-col justify-between gap-3">
+      <div
+        data-citizen-scroll-area="true"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-2.5 flex flex-col gap-2.5"
+      >
         {isTrackingSOS ? (
           <CitizenTrackRequest
             initialCode={trackedReferenceCode}
@@ -179,8 +184,8 @@ export default function CitizenPanel({
         <>
         {/* ================= STEP 1: WHERE ARE YOU? ================= */}
         {step === 1 && (
-          <div className="space-y-3.5">
-            <h2 className="text-xl font-bold text-ink leading-tight">
+          <div className="space-y-2.5">
+            <h2 className="text-lg sm:text-xl font-bold text-navy leading-tight">
               Where are you?
             </h2>
 
@@ -188,7 +193,9 @@ export default function CitizenPanel({
               type="button"
               onClick={onUseCurrentLocation}
               disabled={locationLoading}
-              className="w-full min-h-[44px] px-4 py-2.5 bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-sm sm:text-base font-semibold rounded-control flex items-center justify-center gap-2 transition-colors"
+              className={`w-full min-h-[44px] px-4 py-2 bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-sm sm:text-base font-semibold rounded-control flex items-center justify-center gap-2 transition-colors ${
+                !locationLoading && !userLocation ? 'cta-once-pulse' : ''
+              }`}
             >
               {locationLoading ? (
                 <>
@@ -211,10 +218,12 @@ export default function CitizenPanel({
             )}
 
             <CitizenStep1Overview
-              places={QUICK_PLACES}
+              places={CITIZEN_LANDMARKS}
               zonesGeoJSON={zonesGeoJSON}
               shelters={shelters}
               verificationSummary={verificationSummary}
+              highlightedLandmark={highlightedLandmark}
+              onHighlightLandmark={onHighlightLandmark}
               onSelectPlace={onSelectPlace}
             />
           </div>
@@ -313,7 +322,7 @@ export default function CitizenPanel({
                       </span>
                       <span className="text-[11px] opacity-90 truncate">
                         {rel.fold_context?.fold_auc != null
-                          ? `(${rel.reliability_basis} · Fold ${rel.fold_context.fold} AUC ${Number(rel.fold_context.fold_auc).toFixed(3)})`
+                          ? `(${formatReliabilityBasis(rel.reliability_basis, { compact: true })} · Fold ${rel.fold_context.fold} AUC ${Number(rel.fold_context.fold_auc).toFixed(3)})`
                           : rel.metric_value != null
                           ? `(AUC ${Number(rel.metric_value).toFixed(3)})`
                           : ''}
@@ -321,7 +330,7 @@ export default function CitizenPanel({
                     </div>
                     {userAreaRisk?.percentile_rank != null && (
                       <span className="text-[11px] font-medium tabular-nums shrink-0">
-                        {Math.round(userAreaRisk.percentile_rank)}th pct
+                        {formatPercentileSummary(userAreaRisk.percentile_rank)}
                       </span>
                     )}
                   </div>
@@ -609,36 +618,25 @@ export default function CitizenPanel({
       </div>
 
       {/* Pinned Panel Footer Links + Shared Footer Across All Steps */}
-      <div className="px-4 py-2 border-t border-line bg-canvas shrink-0 space-y-1.5 text-xs text-ink-muted">
-        {step === 1 && (
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onOpenHowCalculated}
-              className="font-medium text-brand hover:text-brand-hover underline underline-offset-4 transition-colors"
-            >
-              How is this calculated?
-            </button>
-            <a
-              href="tel:112"
-              className="inline-flex items-center gap-1 font-semibold text-brand underline shrink-0"
-            >
-              <Phone className="w-3 h-3" />
-              <span>Emergency: 112</span>
-            </a>
-          </div>
-        )}
+      <div className="px-4 py-2 border-t border-line bg-canvas shrink-0 space-y-1 text-xs text-ink-muted">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate">Demo · Susceptibility estimate</span>
-          {step === 3 && (
-            <a
-              href="tel:112"
-              className="inline-flex items-center gap-1 font-semibold text-brand underline shrink-0"
-            >
-              <Phone className="w-3 h-3" />
-              <span>Emergency: 112</span>
-            </a>
-          )}
+          <button
+            type="button"
+            onClick={onOpenHowCalculated}
+            className="font-medium text-brand hover:text-brand-hover underline underline-offset-4 transition-colors truncate"
+          >
+            How is this calculated?
+          </button>
+          <a
+            href="tel:112"
+            className="inline-flex items-center gap-1 font-semibold text-brand hover:text-brand-hover underline shrink-0"
+          >
+            <Phone className="w-3 h-3" />
+            <span>Emergency: 112</span>
+          </a>
+        </div>
+        <div className="text-[11px] text-ink-muted truncate">
+          Demo · Susceptibility estimate
         </div>
       </div>
     </div>

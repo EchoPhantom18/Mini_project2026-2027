@@ -16,11 +16,15 @@ export default {
           DEFAULT: '#0F172A',
           muted: '#475569',
         },
+        navy: {
+          DEFAULT: '#0B2545',
+          light: '#163A66',
+        },
         brand: {
-          DEFAULT: '#1D4ED8',
-          hover: '#1E40AF',
-          soft: '#EFF6FF',
-          border: '#BFDBFE',
+          DEFAULT: '#0F766E',
+          hover: '#115E59',
+          soft: '#F0FDFA',
+          border: '#99F6E4',
         },
         // Fixed semantic status palette
         emergency: {

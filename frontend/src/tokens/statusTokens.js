@@ -6,7 +6,14 @@
 export const PROVENANCE_BADGE = {
   demo: 'bg-[#FEF3C7] text-[#78350F] border border-[#F59E0B]',
   simulated: 'bg-[#F3E8FF] text-[#5B21B6] border border-[#C4B5FD]',
+  model: 'bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1]',
 };
+
+export const CITIZEN_LANDMARKS = [
+  { name: 'Paltan Bazaar', lat: 26.1812, lon: 91.7510 },
+  { name: 'Jalukbari', lat: 26.1445, lon: 91.6631 },
+  { name: 'Dispur', lat: 26.1420, lon: 91.7898 },
+];
 
 export function getRiskToken(scoreOrLevel) {
   const level =
@@ -125,6 +132,32 @@ export const CITIZEN_RISK_RAMP = [
   },
 ];
 
+export function clampScorePercent(score) {
+  const num = Number(score);
+  if (Number.isNaN(num)) return 0;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+export function findNearestZoneProps(lat, lon, zonesGeoJSON) {
+  const features = zonesGeoJSON?.features;
+  if (!Array.isArray(features) || !features.length) return null;
+
+  let best = null;
+  let bestDist = Infinity;
+  for (const feat of features) {
+    const props = feat?.properties;
+    if (props?.centroid_lat == null || props?.centroid_lon == null || props?.risk_score == null) {
+      continue;
+    }
+    const distSq = (props.centroid_lat - lat) ** 2 + (props.centroid_lon - lon) ** 2;
+    if (distSq < bestDist) {
+      bestDist = distSq;
+      best = props;
+    }
+  }
+  return best;
+}
+
 export function getCitizenRampToken(scoreOrLevel) {
   if (typeof scoreOrLevel === 'string') {
     const k = scoreOrLevel.toLowerCase();
@@ -148,12 +181,21 @@ export const SOS_LIFECYCLE_STEPS = [
   'Resolved',
 ];
 
+export function getSosDisplayLabel(status) {
+  const raw = (status || 'Received').trim();
+  if (raw.toLowerCase() === 'en route (demo)') {
+    return 'On the way (demo)';
+  }
+  return raw || 'Received';
+}
+
 export function getSosStageToken(status) {
   const norm = (status || 'Received').trim().toLowerCase();
+  const displayLabel = getSosDisplayLabel(status);
   if (norm === 'resolved' || norm === 'rescued' || norm === 'cancelled') {
     return {
       category: 'resolved',
-      label: status || 'Resolved',
+      label: displayLabel,
       badgeClass: 'bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7]',
       textClass: 'text-[#047857]',
     };
@@ -161,14 +203,14 @@ export function getSosStageToken(status) {
   if (norm === 'team assigned (demo)' || norm === 'en route (demo)' || norm === 'dispatched') {
     return {
       category: 'active_team',
-      label: status || 'Team assigned (demo)',
+      label: displayLabel,
       badgeClass: 'bg-[#FFFBEB] text-[#92400E] border border-[#FCD34D]',
       textClass: 'text-brand',
     };
   }
   return {
     category: 'open',
-    label: status || 'Received',
+    label: displayLabel,
     badgeClass: 'bg-emergency-soft text-emergency-ink border border-emergency-border',
     textClass: 'text-emergency-ink',
   };
@@ -198,4 +240,36 @@ export function getReliabilityToken(label) {
     label: 'Not available',
     badgeClass: 'bg-[#F1F5F9] text-[#334155] border border-[#94A3B8]',
   };
+}
+
+/**
+ * Format backend reliability_basis into concise human-readable text without nested parentheses.
+ * When `compact` is true (e.g. hover tooltips), omits cross-district fold-mate names.
+ */
+export function formatReliabilityBasis(basis, { compact = false } = {}) {
+  const raw = (basis || '').trim();
+  if (!raw || raw.toLowerCase() === 'none') {
+    return 'metrics unavailable';
+  }
+  const sharedMatch = raw.match(/^fold-level\s*\(\s*shared with:\s*(.+?)\s*\)$/i);
+  if (sharedMatch) {
+    return compact ? 'fold-level validation' : `fold-level, shared with ${sharedMatch[1].trim()}`;
+  }
+  if (raw.toLowerCase() === 'fold-level') {
+    return compact ? 'fold-level validation' : 'fold-level';
+  }
+  if (raw.toLowerCase() === 'district') {
+    return 'district metrics';
+  }
+  return raw;
+}
+
+/**
+ * Format percentile_rank as plain comparison copy (avoids robotic decimals like "68.3th").
+ */
+export function formatPercentileSummary(percentileRank) {
+  if (percentileRank === undefined || percentileRank === null || Number.isNaN(Number(percentileRank))) {
+    return '';
+  }
+  return `Higher than ${Math.round(Number(percentileRank))}% of district zones`;
 }

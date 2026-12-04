@@ -11,7 +11,7 @@ import {
   Truck
 } from 'lucide-react';
 import { trackSOSRequest } from '../api';
-import { SOS_LIFECYCLE_STEPS, getSosStageToken } from '../tokens/statusTokens';
+import { SOS_LIFECYCLE_STEPS, getSosDisplayLabel, getSosStageToken } from '../tokens/statusTokens';
 
 function formatClockTime(isoString) {
   if (!isoString) return 'n/a';
@@ -219,7 +219,7 @@ export default function CitizenTrackRequest({ initialCode = '', onBack }) {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className={`font-medium ${isReached ? 'text-ink' : 'text-ink-muted'}`}>
-                      {stepName}
+                      {getSosDisplayLabel(stepName)}
                     </div>
                     {entry && (
                       <div className="text-[11px] text-ink-muted tabular-nums">

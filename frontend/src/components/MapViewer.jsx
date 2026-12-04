@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, Pane, GeoJSON, Polyline, Marker, Popup, Circle, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Home, LifeBuoy, Layers, ChevronUp, ChevronDown } from 'lucide-react';
-import { PROVENANCE_BADGE, CITIZEN_RISK_RAMP, getCitizenRampToken, getRiskToken, getVerificationToken, getSosStageToken } from '../tokens/statusTokens';
+import { PROVENANCE_BADGE, CITIZEN_LANDMARKS, CITIZEN_RISK_RAMP, findNearestZoneProps, getCitizenRampToken, getRiskToken, getVerificationToken, getSosDisplayLabel, getSosStageToken, formatReliabilityBasis, formatPercentileSummary } from '../tokens/statusTokens';
 
 // Fix Leaflet's default icon missing in React bundlers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -70,12 +70,12 @@ const USER_LOCATION_ICON = L.divIcon({
   className: 'custom-user-marker',
   html: `
     <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
-      <div style="background-color: #1D4ED8; color: #FFFFFF; padding: 3px 8px; border-radius: 8px; font-weight: 600; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,0.2); border: 1.5px solid #FFFFFF; margin-bottom: 3px;">
+      <div style="background-color: #0F766E; color: #FFFFFF; padding: 3px 8px; border-radius: 8px; font-weight: 600; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,0.2); border: 1.5px solid #FFFFFF; margin-bottom: 3px;">
         You are here
       </div>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="12" cy="12" r="10" fill="#1D4ED8" fill-opacity="0.2"/>
-        <circle cx="12" cy="12" r="6" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2.5"/>
+        <circle cx="12" cy="12" r="10" fill="#0F766E" fill-opacity="0.2"/>
+        <circle cx="12" cy="12" r="6" fill="#0F766E" stroke="#FFFFFF" stroke-width="2.5"/>
       </svg>
     </div>
   `,
@@ -85,6 +85,40 @@ const USER_LOCATION_ICON = L.divIcon({
 });
 
 const createUserIcon = () => USER_LOCATION_ICON;
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+const LANDMARK_ICON_CACHE = new Map();
+const createLandmarkPinIcon = (name, score, isHighlighted = false) => {
+  const key = `${name}-${score ?? 'na'}-${isHighlighted ? 'hi' : 'idle'}`;
+  if (LANDMARK_ICON_CACHE.has(key)) return LANDMARK_ICON_CACHE.get(key);
+
+  const borderColor = isHighlighted ? '#0F766E' : '#0B2545';
+  const bg = isHighlighted ? '#F0FDFA' : '#FFFFFF';
+  const shadow = isHighlighted
+    ? '0 0 0 4px rgba(15, 118, 110, 0.25), 0 4px 10px rgba(15, 23, 42, 0.22)'
+    : '0 2px 5px rgba(15, 23, 42, 0.18)';
+  const scoreBadge =
+    score != null
+      ? `<span style="background:#E2E8F0; color:#0B2545; font-weight:700; font-size:10px; padding:0 4px; border-radius:999px; font-variant-numeric:tabular-nums;">${score}</span>`
+      : '';
+
+  const icon = L.divIcon({
+    className: 'custom-landmark-pin',
+    html: `
+      <div style="display:inline-flex; align-items:center; gap:4px; background:${bg}; border:${isHighlighted ? '2px' : '1.5px'} solid ${borderColor}; border-radius:999px; padding:2px 6px; box-shadow:${shadow}; white-space:nowrap; font-family:'Noto Sans',system-ui,sans-serif; cursor:pointer; transform:translate(-50%, -100%);">
+        <span style="font-size:10px; font-weight:700; color:#0F172A;">${name}</span>
+        ${scoreBadge}
+      </div>
+    `,
+    iconSize: [0, 0],
+    iconAnchor: [0, -4]
+  });
+  LANDMARK_ICON_CACHE.set(key, icon);
+  return icon;
+};
 
 // Mask phone numbers in UI (never show clickable tel: links for SOS placeholders)
 function maskPhone(phone) {
@@ -100,6 +134,39 @@ const KAMRUP_CORE_BOUNDS = [
   [26.115, 91.66],
   [26.198, 91.83]
 ];
+
+function extendBoundsFromCoords(bounds, coords) {
+  if (!Array.isArray(coords) || coords.length === 0) return;
+  if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+    bounds.extend([coords[1], coords[0]]);
+    return;
+  }
+  for (const child of coords) {
+    extendBoundsFromCoords(bounds, child);
+  }
+}
+
+function computeZonesAndSheltersBounds(zonesGeoJSON, shelters = []) {
+  const bounds = L.latLngBounds([]);
+  const features = zonesGeoJSON?.features || [];
+  for (const feat of features) {
+    const coords = feat?.geometry?.coordinates;
+    if (coords) {
+      extendBoundsFromCoords(bounds, coords);
+    } else {
+      const p = feat?.properties;
+      if (p?.centroid_lat != null && p?.centroid_lon != null) {
+        bounds.extend([p.centroid_lat, p.centroid_lon]);
+      }
+    }
+  }
+  for (const s of shelters || []) {
+    if (isValidKamrupCoord(s?.lat, s?.lon)) {
+      bounds.extend([s.lat, s.lon]);
+    }
+  }
+  return bounds.isValid() ? bounds : L.latLngBounds(KAMRUP_CORE_BOUNDS);
+}
 
 // Bounds covering Kamrup Metropolitan + immediate river buffer for marker coordinate sanity check
 function isValidKamrupCoord(lat, lon) {
@@ -364,8 +431,8 @@ function RouteFitBounds({ enabled, routeData }) {
   return null;
 }
 
-// Auto-fit map bounds to Kamrup demo area and valid markers on Authority view load
-function AuthorityFitBounds({ sosMarkers, shelterMarkers, enabled }) {
+// Auto-fit map bounds to Kamrup zones, shelters, and valid SOS markers on Authority view load & resize
+function AuthorityFitBounds({ sosMarkers, shelterMarkers, zonesGeoJSON, enabled }) {
   const map = useMap();
   const fittedWithDataRef = useRef(false);
   const fittedEmptyRef = useRef(false);
@@ -377,29 +444,25 @@ function AuthorityFitBounds({ sosMarkers, shelterMarkers, enabled }) {
       return;
     }
 
-    const markerPts = [
-      ...(sosMarkers || []).map((m) => [m.lat, m.lon]),
-      ...(shelterMarkers || []).map((s) => [s.lat, s.lon])
-    ];
-
-    if (markerPts.length > 0 && !fittedWithDataRef.current) {
-      const bounds = L.latLngBounds(KAMRUP_CORE_BOUNDS);
-      markerPts.forEach((pt) => bounds.extend(pt));
-      requestAnimationFrame(() => {
-        map.invalidateSize({ pan: false });
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+    const fitAuthority = (animate = false) => {
+      const bounds = computeZonesAndSheltersBounds(zonesGeoJSON, shelterMarkers);
+      (sosMarkers || []).forEach((m) => {
+        if (isValidKamrupCoord(m?.lat, m?.lon)) bounds.extend([m.lat, m.lon]);
       });
+      map.invalidateSize({ pan: false });
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: 13, animate });
+    };
+
+    const hasData = (sosMarkers || []).length > 0 || (shelterMarkers || []).length > 0 || (zonesGeoJSON?.features || []).length > 0;
+    if (hasData && !fittedWithDataRef.current) {
+      requestAnimationFrame(() => fitAuthority(false));
       fittedWithDataRef.current = true;
       fittedEmptyRef.current = true;
-    } else if (markerPts.length === 0 && !fittedEmptyRef.current) {
-      const bounds = L.latLngBounds(KAMRUP_CORE_BOUNDS);
-      requestAnimationFrame(() => {
-        map.invalidateSize({ pan: false });
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
-      });
+    } else if (!hasData && !fittedEmptyRef.current) {
+      requestAnimationFrame(() => fitAuthority(false));
       fittedEmptyRef.current = true;
     }
-  }, [enabled, sosMarkers, shelterMarkers, map]);
+  }, [enabled, sosMarkers, shelterMarkers, zonesGeoJSON, map]);
 
   return null;
 }
@@ -466,12 +529,112 @@ function CitizenMapClickHandler({ enabled, onMapClick }) {
   return null;
 }
 
+// Fit map to combined scored zones + shelters on initial Citizen load and re-fit on window resize
+function CitizenInitialAndResizeFitBounds({
+  enabled,
+  citizenStep,
+  hasUserLocation,
+  hasRoute,
+  zonesGeoJSON,
+  shelters
+}) {
+  const map = useMap();
+  const didFlyRef = useRef(false);
+  const hasZones = Boolean(zonesGeoJSON?.features?.length);
+
+  useEffect(() => {
+    if (!enabled || !hasZones || didFlyRef.current) return;
+    didFlyRef.current = true;
+    const bounds = computeZonesAndSheltersBounds(zonesGeoJSON, shelters);
+    const reduce = prefersReducedMotion();
+    requestAnimationFrame(() => {
+      map.invalidateSize({ pan: false });
+      const opts = { paddingTopLeft: [24, 36], paddingBottomRight: [24, 24], maxZoom: 13 };
+      if (reduce) {
+        map.fitBounds(bounds, { ...opts, animate: false });
+      } else {
+        map.flyToBounds(bounds, { ...opts, duration: 0.7 });
+      }
+    });
+  }, [enabled, hasZones, zonesGeoJSON, shelters, map]);
+
+  useEffect(() => {
+    if (!enabled || !hasZones || citizenStep !== 1 || hasUserLocation || hasRoute) return undefined;
+    const container = map.getContainer();
+    let lastW = container?.clientWidth || 0;
+    let lastH = container?.clientHeight || 0;
+    let rafId = null;
+
+    const refit = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        const bounds = computeZonesAndSheltersBounds(zonesGeoJSON, shelters);
+        map.invalidateSize({ pan: false });
+        map.fitBounds(bounds, {
+          paddingTopLeft: [24, 36],
+          paddingBottomRight: [24, 24],
+          maxZoom: 13,
+          animate: false
+        });
+      });
+    };
+
+    const handleWindowResize = () => refit();
+    window.addEventListener('resize', handleWindowResize);
+
+    let ro = null;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (!rect) return;
+        if (Math.abs(rect.width - lastW) > 4 || Math.abs(rect.height - lastH) > 4) {
+          lastW = rect.width;
+          lastH = rect.height;
+          refit();
+        }
+      });
+      ro.observe(container);
+    }
+
+    return () => {
+      window.removeEventListener('resize', handleWindowResize);
+      if (ro) ro.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [enabled, hasZones, citizenStep, hasUserLocation, hasRoute, zonesGeoJSON, shelters, map]);
+
+  return null;
+}
+
+// Gentle pan when user hovers or keyboard-focuses a landmark card or top-3 zone
+function CitizenHighlightPan({ enabled, highlightedLandmark }) {
+  const map = useMap();
+  const lastKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!enabled || !highlightedLandmark || highlightedLandmark.lat == null || highlightedLandmark.lon == null) {
+      return;
+    }
+    const key = `${highlightedLandmark.name || highlightedLandmark.zone_id}-${highlightedLandmark.lat}-${highlightedLandmark.lon}`;
+    if (key === lastKeyRef.current) return;
+    lastKeyRef.current = key;
+    const reduce = prefersReducedMotion();
+    map.panTo([highlightedLandmark.lat, highlightedLandmark.lon], {
+      animate: !reduce,
+      duration: reduce ? 0 : 0.35
+    });
+  }, [enabled, highlightedLandmark, map]);
+
+  return null;
+}
+
 function getSoftAreaColor(riskScore) {
   return getRiskToken(riskScore).hex;
 }
 
 export default React.memo(function MapViewer({
   viewMode = 'citizen',
+  citizenStep = 1,
   isSOSOpen = false,
   zonesGeoJSON,
   shelters,
@@ -483,6 +646,9 @@ export default React.memo(function MapViewer({
   userLocation,
   userAreaRisk,
   onMapSelectLocation,
+  onSelectPlace,
+  highlightedLandmark = null,
+  onHighlightLandmark = null,
   onSelectZone,
   recenterCoords,
   onSetRouteEnd,
@@ -495,8 +661,9 @@ export default React.memo(function MapViewer({
   onSelectSOS,
   aiHighlights = null
 }) {
-  const defaultCenter = [26.15, 91.75];
+  const defaultCenter = [26.13, 91.89];
   const geoJsonRef = useRef(null);
+  const citizenGeoJsonRef = useRef(null);
   const isCitizen = viewMode === 'citizen';
   const [isLegendExpanded, setIsLegendExpanded] = useState(false);
   const [showCitizenRiskLayer, setShowCitizenRiskLayer] = useState(true);
@@ -754,10 +921,55 @@ export default React.memo(function MapViewer({
       stroke: false,
       fill: true,
       fillColor: tok.fillHex,
-      fillOpacity: tok.fillOpacity,
-      interactive: false
+      fillOpacity: tok.fillOpacity
     };
   };
+
+  const onEachCitizenZone = (feature, layer) => {
+    const props = feature?.properties;
+    if (!props) return;
+    const tok = getCitizenRampToken(props.risk_score ?? 0);
+
+    layer.on({
+      mouseover: (e) => {
+        e.target.setStyle({
+          stroke: true,
+          weight: 1.5,
+          color: '#0F172A',
+          fillOpacity: Math.min(0.58, tok.fillOpacity + 0.1)
+        });
+      },
+      mouseout: (e) => {
+        if (citizenGeoJsonRef.current) {
+          citizenGeoJsonRef.current.resetStyle(e.target);
+        }
+      }
+    });
+
+    const citizenTooltip = `
+      <div style="font-family: 'Noto Sans', ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.35; color: #0F172A; min-width: 170px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px;">
+          <strong>${props.zone_id}</strong>
+          <span style="font-size: 10px; font-weight: 600; color: #334155; background: #F1F5F9; border: 1px solid #CBD5E1; padding: 0 5px; border-radius: 5px;">Model</span>
+        </div>
+        <div>
+          Band: <b>${tok.label}</b> · Score: <b>${props.risk_score}</b>
+        </div>
+      </div>
+    `;
+    layer.bindTooltip(citizenTooltip, { sticky: true });
+  };
+
+  const citizenLandmarkPins = useMemo(
+    () =>
+      CITIZEN_LANDMARKS.map((lm) => {
+        const best = findNearestZoneProps(lm.lat, lm.lon, zonesGeoJSON);
+        const score = best ? Math.round(best.risk_score) : null;
+        const ramp = best ? getCitizenRampToken(best.risk_score) : null;
+        return { ...lm, score, ramp };
+      }),
+    [zonesGeoJSON]
+  );
 
   // Interactions on each zone polygon (Authority view only): Outline ONLY on hover
   const onEachZone = (feature, layer) => {
@@ -779,7 +991,9 @@ export default React.memo(function MapViewer({
     const props = feature.properties;
     const relLabel = props.reliability_label || 'Not available';
     const relBasis = props.reliability_basis || 'none';
-    const pctRank = props.percentile_rank !== undefined && props.percentile_rank !== null ? `${props.percentile_rank}th percentile` : '';
+    const formattedBasis = formatReliabilityBasis(relBasis);
+    const compactBasis = formatReliabilityBasis(relBasis, { compact: true });
+    const pctSummary = formatPercentileSummary(props.percentile_rank);
 
     const relBg = relLabel === 'High' ? '#ecfdf5' : relLabel === 'Moderate' ? '#fffbeb' : relLabel === 'Low' ? '#fef2f2' : '#f1f5f9';
     const relText = relLabel === 'High' ? '#065f46' : relLabel === 'Moderate' ? '#92400e' : relLabel === 'Low' ? '#991b1b' : '#475569';
@@ -787,11 +1001,11 @@ export default React.memo(function MapViewer({
     const basisTooltip = relBasis === 'district'
       ? 'Based on stored per-district evaluation metrics from existing model and dataset.'
       : relBasis.startsWith('fold-level')
-      ? `Based on GroupKFold cross-validation metrics (${relBasis}).`
+      ? `Evaluated using GroupKFold cross-validation (${formattedBasis}).`
       : 'Evaluation metrics unavailable for this district.';
 
     const popupHtml = `
-      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.35; max-width: 260px; color: #1e293b;">
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.35; max-width: 268px; color: #1e293b;">
         <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin-bottom: 6px;">
           <strong style="font-size: 12px; color: #0f172a;">${props.zone_id}</strong>
           <span style="font-size: 10px; color: #64748b;">${props.district}</span>
@@ -800,7 +1014,7 @@ export default React.memo(function MapViewer({
         <div style="display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
           <span style="font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: #b91c1c;">${props.risk_score}</span>
           <span style="font-size: 10px; font-weight: bold; color: #475569;">/ 100 (${props.risk_level})</span>
-          ${pctRank ? `<span style="font-size: 10px; font-weight: 700; color: #2563eb; background: #eff6ff; border: 1px solid #bfdbfe; padding: 1px 4px; border-radius: 4px;">${pctRank}</span>` : ''}
+          ${pctSummary ? `<span style="font-size: 10px; font-weight: 600; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 1px 5px; border-radius: 4px;">${pctSummary}</span>` : ''}
         </div>
 
         <div style="font-size: 9px; color: #64748b; margin-bottom: 6px;">
@@ -808,9 +1022,9 @@ export default React.memo(function MapViewer({
         </div>
 
         <div style="margin-bottom: 6px; padding: 4px 6px; background: ${relBg}; border: 1px solid ${relBorder}; border-radius: 6px;" title="${basisTooltip}">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
             <span style="font-weight: 700; color: ${relText}; text-transform: uppercase; font-size: 9px;" title="${basisTooltip}">Reliability: ${relLabel}</span>
-            <span style="font-size: 9px; color: ${relText};">Basis: ${relBasis}</span>
+            <span style="font-size: 9px; color: ${relText};">${formattedBasis}</span>
           </div>
           <div style="font-size: 9px; color: ${relText}; margin-top: 2px;">
             ${basisTooltip}
@@ -831,10 +1045,18 @@ export default React.memo(function MapViewer({
     `;
 
     const compactTooltip = `
-      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.3; color: #0f172a;">
-        <strong>${props.zone_id}</strong> (${props.district})<br/>
-        Susceptibility: <b>${props.risk_score}/100</b> (${props.risk_level})${pctRank ? ` · ${pctRank}` : ''}<br/>
-        Reliability: <b>${relLabel}</b> (${relBasis})
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; line-height: 1.4; color: #0f172a; min-width: 215px;">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-bottom: 1px solid #f1f5f9; padding-bottom: 3px; margin-bottom: 4px;">
+          <strong>${props.zone_id}</strong>
+          <span style="font-size: 10px; color: #64748b;">${props.district}</span>
+        </div>
+        <div>
+          Flood susceptibility: <b>${props.risk_level}</b> (${props.risk_score}/100)
+        </div>
+        ${pctSummary ? `<div style="font-size: 10px; color: #475569;">${pctSummary}</div>` : ''}
+        <div style="margin-top: 3px; font-size: 10px; color: #334155;">
+          Reliability: <b style="color: ${relText};">${relLabel}</b> · ${compactBasis}
+        </div>
       </div>
     `;
 
@@ -846,9 +1068,11 @@ export default React.memo(function MapViewer({
     <div className="relative isolate z-0 w-full max-w-full h-full overflow-hidden">
       <MapContainer
         center={defaultCenter}
-        zoom={12}
-        minZoom={10}
+        zoom={11}
+        minZoom={9}
         maxZoom={18}
+        zoomSnap={0.25}
+        zoomDelta={0.5}
         zoomControl={false}
         preferCanvas={true}
         wheelDebounceTime={40}
@@ -869,10 +1093,11 @@ export default React.memo(function MapViewer({
         {/* Auto-fit map bounds to active route in Citizen view */}
         <RouteFitBounds enabled={isCitizen} routeData={routeData} />
 
-        {/* Auto-fit Kamrup demo area and valid markers on Authority view load */}
+        {/* Auto-fit Kamrup zones, shelters, and valid SOS markers on Authority view load */}
         <AuthorityFitBounds
           sosMarkers={validSOSRequests}
           shelterMarkers={validShelters}
+          zonesGeoJSON={zonesGeoJSON}
           enabled={!isCitizen}
         />
 
@@ -884,19 +1109,74 @@ export default React.memo(function MapViewer({
           shelters={validShelters}
         />
 
-        {/* Citizen tap-on-map handler */}
+        {/* Citizen tap-on-map handler, combined zone+shelter fit & resize refit, and hover/focus landmark pan */}
         <CitizenMapClickHandler enabled={isCitizen} onMapClick={onMapSelectLocation} />
+        <CitizenInitialAndResizeFitBounds
+          enabled={isCitizen}
+          citizenStep={citizenStep}
+          hasUserLocation={Boolean(userLocation)}
+          hasRoute={Boolean(routeData)}
+          zonesGeoJSON={zonesGeoJSON}
+          shelters={validShelters}
+        />
+        <CitizenHighlightPan
+          enabled={isCitizen && citizenStep === 1}
+          highlightedLandmark={highlightedLandmark}
+        />
 
-        {/* CITIZEN VIEW: Colour-blind-safe 4-step modelled susceptibility layer underneath markers */}
+        {/* CITIZEN VIEW: Colour-blind-safe 4-step modelled susceptibility layer with hover tooltips */}
         {isCitizen && showCitizenRiskLayer && zonesGeoJSON && (
-          <Pane name="citizen-risk-pane" style={{ zIndex: 250, pointerEvents: 'none' }}>
+          <Pane name="citizen-risk-pane" className="citizen-zone-fade-in" style={{ zIndex: 250 }}>
             <GeoJSON
               key={`citizen-${zonesKey}`}
+              ref={citizenGeoJsonRef}
               data={zonesGeoJSON}
               style={styleCitizenZone}
-              interactive={false}
+              onEachFeature={onEachCitizenZone}
+              interactive={true}
             />
           </Pane>
+        )}
+
+        {/* CITIZEN STEP 1: Landmark Pins with Score Badges + Highlighted Top-Area Ring */}
+        {isCitizen && citizenStep === 1 && !userLocation && !citizenRouteDisplay && (
+          <>
+            {citizenLandmarkPins.map((lm) => {
+              const isHighlighted = highlightedLandmark?.name === lm.name;
+              return (
+                <Marker
+                  key={`landmark-${lm.name}`}
+                  position={[lm.lat, lm.lon]}
+                  icon={createLandmarkPinIcon(lm.name, lm.score, isHighlighted)}
+                  zIndexOffset={isHighlighted ? 850 : 500}
+                  eventHandlers={{
+                    click: () => (onSelectPlace || onMapSelectLocation)?.(lm.lat, lm.lon, lm.name),
+                    mouseover: () =>
+                      onHighlightLandmark?.({
+                        kind: 'landmark',
+                        name: lm.name,
+                        lat: lm.lat,
+                        lon: lm.lon
+                      }),
+                    mouseout: () => onHighlightLandmark?.(null)
+                  }}
+                />
+              );
+            })}
+            {highlightedLandmark?.kind === 'zone' && highlightedLandmark.lat != null && (
+              <Circle
+                center={[highlightedLandmark.lat, highlightedLandmark.lon]}
+                radius={650}
+                pathOptions={{
+                  color: '#0F766E',
+                  weight: 2.5,
+                  fillColor: '#0F766E',
+                  fillOpacity: 0.14
+                }}
+                interactive={false}
+              />
+            )}
+          </>
         )}
 
         {/* CITIZEN VIEW: Soft, low-opacity risk color around user's area (no grid lines) */}
@@ -1204,7 +1484,7 @@ export default React.memo(function MapViewer({
                     <div className="mt-1.5 text-xs space-y-1">
                       <div className="flex items-center gap-1.5">
                         <span className={`px-1.5 py-0.5 rounded-control text-xs font-semibold border ${statusClass}`}>
-                          {sos.status}
+                          {getSosDisplayLabel(sos.status)}
                         </span>
                         <span className="text-ink-muted">{sos.priority_level || 'Distress'}</span>
                       </div>
@@ -1269,7 +1549,7 @@ export default React.memo(function MapViewer({
                                 <span className="text-emergency-ink tabular-nums shrink-0">({Math.round(sos.urgency_score)})</span>
                               </div>
                               <div className="text-ink-muted">
-                                {sos.status} · <b className="text-ink">{sos.water_depth_level}</b> · People: <b className="text-ink tabular-nums">{sos.people_count}</b>
+                                {getSosDisplayLabel(sos.status)} · <b className="text-ink">{sos.water_depth_level}</b> · People: <b className="text-ink tabular-nums">{sos.people_count}</b>
                               </div>
                               <div className="text-ink-muted tabular-nums">
                                 Phone: {maskPhone(sos.phone)}
